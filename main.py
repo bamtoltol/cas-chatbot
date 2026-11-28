@@ -3,16 +3,31 @@
 실행: uvicorn main:app --reload
 테스트: 브라우저에서 http://localhost:8000/docs
 """
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from figures import figure_image
 from page_images import page_image
+import storage
+from admin import router as admin_router
+from auth import resolve_role
 from rag import answer
 
 app = FastAPI(title="CAS 기술지원 챗봇 API")
+app.include_router(admin_router)     # /admin : 내부 문서 업로드 (관리자 비밀번호 필요)
+
+
+def img_url(base: str, kind: str, manual_id: str, item) -> str:
+    """이미지 주소. 내부 문서는 볼 권한이 확인된 응답에만 서명(1시간 유효)을 붙여 줌"""
+    path = f"/{kind}/{manual_id}/{item}"
+    return base + path + (("?" + storage.sign(path)) if storage.is_private(manual_id) else "")
+
+
+def guard(kind: str, manual_id: str, item, exp, sig):
+    if storage.is_private(manual_id) and not storage.verify(f"/{kind}/{manual_id}/{item}", exp, sig):
+        raise HTTPException(status_code=403, detail="볼 수 있는 권한이 없는 문서입니다.")
 
 # Lovable(다른 주소의 웹페이지)에서 이 API를 호출할 수 있도록 허용
 app.add_middleware(
@@ -29,8 +44,9 @@ class ChatRequest(BaseModel):
     country: str = "South Korea"
     firmware: str = "V1.95.1"
     revision: str = "R4043"
-    role: str = "User"                # User / Dealer / R&D
+    role: str = "User"                # 참고용. 실제 권한은 로그인 토큰으로 서버가 판단
     question: str = "용지 위치가 안 맞아요"
+    images: list[str] = []            # 첨부 사진 (base64 또는 data:image/...;base64,...) 최대 3장
 
 
 @app.get("/")
@@ -39,31 +55,73 @@ def health():
 
 
 @app.post("/chat")
-def chat(req: ChatRequest, request: Request):
-    if not req.question.strip():
-        raise HTTPException(status_code=400, detail="문의 내용을 입력해주세요.")
+def chat(req: ChatRequest, request: Request, authorization: str | None = Header(default=None)):
+    images = decode_images(req.images)
+    if not req.question.strip() and not images:
+        raise HTTPException(status_code=400, detail="문의 내용이나 사진을 입력해주세요.")
+    who = resolve_role(authorization)          # 로그인 토큰 → 실제 권한 (없으면 User)
     try:
         result = answer(req.question, product=req.product, model=req.model,
                         country=req.country, firmware=req.firmware,
-                        revision=req.revision, role=req.role)
+                        revision=req.revision, role=who["role"], images=images)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"처리 중 오류: {e}")
+    result["user"] = {"name": who["name"], "verified": who["verified"]}
 
-    # 근거 페이지마다 이미지 전체 주소 추가 → 화면에서 <img src="..."> 로 바로 표시
+    # 근거 페이지·그림마다 이미지 전체 주소 추가 → 화면에서 <img src="..."> 로 바로 표시
     base = str(request.base_url).rstrip("/")
     if request.headers.get("x-forwarded-proto") == "https":   # Railway 등 배포 환경
         base = base.replace("http://", "https://", 1)
     for s in result.get("sources", []):
-        s["image_url"] = f"{base}/page-image/{result['manual_id']}/{s['page']}"
-    # 답변 속 {{그림:ID}} 자리에 넣을 그림 이미지 주소
+        s["image_url"] = img_url(base, "page-image", s["manual_id"], s["page"])
+    # 응답을 보내기 전에 그림 파일을 미리 만들어 둠 (화면이 요청하는 즉시 표시되도록)
     for f in result.get("figures", []):
-        f["image_url"] = f"{base}/figure-image/{result['manual_id']}/{f['id']}"
+        try:
+            figure_image(f["manual_id"], f["local_id"])
+        except Exception as e:
+            print(f"⚠ 그림 미리 생성 실패 {f['id']}: {e}")
+        f["image_url"] = img_url(base, "figure-image", f["manual_id"], f["local_id"])
+    # 사진과 비슷한 매뉴얼 그림 주소
+    for p in result.get("photo_analysis", []):
+        for m in p["matches"]:
+            m["image_url"] = img_url(base, "figure-image", m["manual_id"], m["fig_id"])
     return result
 
 
+def decode_images(items: list) -> list:
+    """base64 사진 → bytes (최대 3장, 장당 8MB)"""
+    import base64
+    out = []
+    for s in (items or [])[:3]:
+        try:
+            data = base64.b64decode(s.split(",", 1)[1] if s.startswith("data:") else s)
+        except Exception:
+            raise HTTPException(status_code=400, detail="사진 형식이 올바르지 않습니다.")
+        if len(data) > 8 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail="사진은 장당 8MB 이하로 올려주세요.")
+        out.append(data)
+    return out
+
+
+@app.on_event("startup")
+def warm_image_ai():
+    """서버가 켜질 때 이미지 모델을 백그라운드로 미리 불러옴"""
+    import threading
+    from image_ai import warmup
+    threading.Thread(target=warmup, daemon=True).start()
+
+
+@app.post("/classify")
+def classify_only(req: ChatRequest):
+    """분류 모델만 실행 (Gemini 호출 없음)"""
+    from intent_model import classify
+    return classify(req.question)
+
+
 @app.get("/figure-image/{manual_id}/{fig_id}")
-def get_figure_image(manual_id: str, fig_id: str):
+def get_figure_image(manual_id: str, fig_id: str, exp: int | None = None, sig: str | None = None):
     """매뉴얼 속 그림(디스플레이 화면, 사진 등)만 잘라낸 PNG 반환"""
+    guard("figure-image", manual_id, fig_id, exp, sig)
     try:
         return FileResponse(figure_image(manual_id, fig_id), media_type="image/png")
     except (FileNotFoundError, ValueError) as e:
@@ -71,8 +129,9 @@ def get_figure_image(manual_id: str, fig_id: str):
 
 
 @app.get("/page-image/{manual_id}/{page}")
-def get_page_image(manual_id: str, page: int):
+def get_page_image(manual_id: str, page: int, exp: int | None = None, sig: str | None = None):
     """매뉴얼 페이지를 PNG 이미지로 반환 (근거 페이지 그림 표시용)"""
+    guard("page-image", manual_id, page, exp, sig)
     try:
         return FileResponse(page_image(manual_id, page), media_type="image/png")
     except (FileNotFoundError, ValueError) as e:

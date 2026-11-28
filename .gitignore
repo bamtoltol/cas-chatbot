@@ -4,5 +4,12 @@ __pycache__/
 *.pyc
 reference/
 data/page_images/
-data/figure_images/
 preview.html
+# 내부 문서는 GitHub에 올리지 않음 (서버 /admin 업로드 → Railway Volume)
+private/
+manuals/*TS*
+manuals/*Trouble*
+data/index/*_TS_*
+data/figure_images/*_TS_*/
+data/models/
+data/figure_images/

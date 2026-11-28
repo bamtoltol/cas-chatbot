@@ -1,0 +1,25 @@
+no,question,product,model,country,expected_pages,expected_menu,should_escalate,category
+1,상품등록 어떻게 해?,Label Scale,CL5200N,South Korea,40,1120,N,상품
+2,개수로 파는 상품 등록하는 법,Label Scale,CL5200N,South Korea,44,1120,N,상품
+3,상품 삭제하는 방법,Label Scale,CL5200N,South Korea,50,1142,N,상품
+4,가격 바꾸고 싶어,Label Scale,CL5200N,South Korea,48,1110,N,상품
+5,원산지 입력하는 법,Label Scale,CL5200N,South Korea,54,1251,N,상품
+6,라벨폼 변경하고싶어,Label Scale,CL5200N,South Korea,74,1510,N,라벨·프린터
+7,라벨 크기 설정,Label Scale,CL5200N,South Korea,81,1732,N,라벨·프린터
+8,인쇄가 너무 흐려요,Label Scale,CL5200N,South Korea,82,1735,N,라벨·프린터
+9,라벨 위치가 안 맞아요,Label Scale,CL5200N,South Korea,30;81;83,1736,N,라벨·프린터
+10,티켓 글씨 크게 하고 싶어,Label Scale,CL5200N,South Korea,89,1763,N,라벨·프린터
+11,바코드 설정하는 법,Label Scale,CL5200N,South Korea,55,1261,N,바코드
+12,바코드 형식 바꾸기,Label Scale,CL5200N,South Korea,55;56,,N,바코드
+13,모든 상품에 같은 바코드 쓰고 싶어,Label Scale,CL5200N,South Korea,75,1520,N,바코드
+14,비밀번호 바꾸는 법,Label Scale,CL5200N,South Korea,94,1852,N,저울설정·에러
+15,날짜 시간 변경,Label Scale,CL5200N,South Korea,93,1840,N,저울설정·에러
+16,가게 이름 넣고 싶어,Label Scale,CL5200N,South Korea,67,1410,N,저울설정·에러
+17,펌웨어 버전 확인,Label Scale,CL5200N,South Korea,98,1867,N,저울설정·에러
+18,Zero Range Error 떠요,Label Scale,CL5200N,South Korea,152,,N,저울설정·에러
+19,ADM NOT IN CODE 03 에러,Label Scale,CL5200N,South Korea,151,,Y,이관
+20,아이피 설정,Label Scale,CL5200N,South Korea,,,Y,이관
+21,개체이력 정보 등록하고 싶어,Label Scale,CL5200N,South Korea,60;61,1370,Y,이관
+22,영점이 안 맞아요,Simple Weight Scale,ER PLUS,South Korea,,,Y,이관
+23,라벨 교체 방법,Label Scale,CL7200,South Korea,,,Y,이관
+24,라벨 포맷 바꾸는 법,Label Scale,CL5200N,Germany,,,Y,이관

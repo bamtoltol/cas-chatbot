@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 
 from pdf_lock import PDF_LOCK
+import storage
 
 BASE = Path(__file__).parent
 CATALOG = BASE / "data" / "manual_catalog.csv"
@@ -24,11 +25,7 @@ SCALE = 2.0  # 잘라낸 그림 해상도 배율
 
 
 def _pdf_path(manual_id):
-    with open(CATALOG, encoding="utf-8-sig") as f:
-        for row in csv.DictReader(f):
-            if row["manual_id"] == manual_id:
-                return BASE / row["pdf_path"]
-    raise FileNotFoundError(f"catalog에 없는 매뉴얼: {manual_id}")
+    return storage.pdf_path(manual_id)
 
 
 def _fill_brightness(raw, obj):
@@ -70,7 +67,8 @@ def detect_page(page, textpage):
     import pypdfium2.raw as raw
 
     W, H = page.get_size()
-    left_band, right_band = W * 0.11, W * 0.89   # 페이지 옆 장식 띠 영역
+    landscape = W > H                             # 가로형(슬라이드) 문서: 트러블슈팅 가이드 등
+    left_band, right_band = (W * 0.03, W * 0.97) if landscape else (W * 0.11, W * 0.89)   # 페이지 옆 장식 띠 영역
     strong, small, hlines = [], [], []
 
     for o in page.get_objects(max_depth=4):
@@ -81,6 +79,8 @@ def detect_page(page, textpage):
         if l >= right_band - 4 or r <= left_band + 4:
             continue
         if o.type == raw.FPDF_PAGEOBJ_IMAGE:
+            if landscape and (w * h > 0.5 * W * H or t < H * 0.1 or b > H * 0.9):
+                continue                          # 슬라이드 배경·머리/바닥 로고 제외 (가로형 문서만)
             if w > 25 and h > 15:
                 strong.append((l, b, r, t, 50))
             continue
@@ -105,14 +105,18 @@ def detect_page(page, textpage):
                          if hl >= l - 2 and hr <= r + 2 and hb >= b - 2 and ht <= t + 2 and (hr - hl) > (r - l) * 0.5)
         if long_lines >= 3 and len(inside_text) > 40:
             continue                              # 표로 판단 → 제외
-        if (t - b) > 330:
+        if (t - b) > (H * 0.75 if landscape else 330):
             continue                              # 페이지 대부분을 차지 → 표/목록으로 판단
         # 주변 설명: 그림 왼쪽 같은 높이의 글 + 그림 바로 위의 글
         left_text = _clean(textpage.get_text_bounded(left_band, b - 4, max(left_band + 1, l - 2), t + 4))
         above_text = _clean(textpage.get_text_bounded(left_band, t, right_band, min(H, t + 28)))
+        context = (above_text + " / " + left_text).strip(" /")
+        if landscape:   # 슬라이드: 페이지 상단의 질문(Qn)·답(An) 문장을 함께 붙여 설명으로 사용
+            head = _clean(textpage.get_text_bounded(0, H * 0.72, W, H))
+            context = (head + " / " + context).strip(" /")
         figures.append({
             "bbox": [round(l, 1), round(b, 1), round(r, 1), round(t, 1)],
-            "context": (above_text + " / " + left_text).strip(" /")[:200],
+            "context": context[:200],
             "inside": inside_text[:80],
         })
 
@@ -142,7 +146,8 @@ def _build_figures_locked(manual_id, pdfium):
                 result[str(i + 1)] = figs
     finally:
         pdf.close()
-    out = INDEX_DIR / f"{manual_id}_figures.json"
+    out = storage.index_dir(manual_id) / f"{manual_id}_figures.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result
 
@@ -153,7 +158,7 @@ _cache = {}
 def load_figures(manual_id):
     """그림 목록 불러오기 (없으면 처음 한 번 자동 생성, 수 초 소요)"""
     if manual_id not in _cache:
-        path = INDEX_DIR / f"{manual_id}_figures.json"
+        path = storage.index_dir(manual_id) / f"{manual_id}_figures.json"
         if path.exists():
             _cache[manual_id] = json.loads(path.read_text(encoding="utf-8"))
         else:
@@ -164,7 +169,7 @@ def load_figures(manual_id):
 
 def figure_image(manual_id, fig_id):
     """그림 ID(예: '94-1')에 해당하는 영역을 잘라 PNG로 저장하고 경로 반환"""
-    out = CROP_DIR / manual_id / f"{fig_id}.png"
+    out = storage.figure_dir(manual_id) / f"{fig_id}.png"
     if out.exists():
         return out
     page_no = int(fig_id.split("-")[0])

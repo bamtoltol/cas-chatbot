@@ -24,3 +24,9 @@ python step2_build_index.py
 python step3_ask.py
 uvicorn main:app --reload     (브라우저에서 http://localhost:8000/docs)
 ```
+
+## 문서 추가 · 권한 설정 (코드 수정 없음)
+1. PDF 를 `manuals/` 에 넣기 (내부 문서는 GitHub 에 올리지 말 것)
+2. `data/manual_catalog.csv` 에 한 줄 추가 — 마지막 칸 `min_role` 에 user / partner / rnd
+   - product `*` = 모든 제품군, region `ALL` = 모든 지역, models 비우면 모든 모델
+3. `python step2_build_index.py` 실행 → 끝 (해당 권한 이상만 검색·답변에 사용됨)

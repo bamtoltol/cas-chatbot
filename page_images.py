@@ -7,6 +7,7 @@ import csv
 from pathlib import Path
 
 from pdf_lock import PDF_LOCK
+import storage
 
 BASE = Path(__file__).parent
 CATALOG = BASE / "data" / "manual_catalog.csv"
@@ -15,16 +16,12 @@ SCALE = 1.6  # 이미지 확대 배율 (클수록 선명하지만 파일이 커�
 
 
 def _pdf_path(manual_id: str) -> Path:
-    with open(CATALOG, encoding="utf-8-sig") as f:
-        for row in csv.DictReader(f):
-            if row["manual_id"] == manual_id:
-                return BASE / row["pdf_path"]
-    raise FileNotFoundError(f"catalog에 없는 매뉴얼: {manual_id}")
+    return storage.pdf_path(manual_id)
 
 
 def page_image(manual_id: str, page: int) -> Path:
     """manual_id 매뉴얼의 page(PDF 페이지 번호, 1부터)를 PNG로 만들어 경로 반환"""
-    out = OUT_DIR / manual_id / f"{page}.png"
+    out = storage.page_dir(manual_id) / f"{page}.png"
     if out.exists():
         return out
 

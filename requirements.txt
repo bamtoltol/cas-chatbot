@@ -7,3 +7,7 @@ uvicorn
 pypdfium2
 fonttools
 pillow
+onnxruntime
+rapidocr_onnxruntime
+python-multipart
+tokenizers

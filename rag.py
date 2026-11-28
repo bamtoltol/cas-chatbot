@@ -30,6 +30,9 @@ KOREA_NAMES = {"south korea", "korea", "kr", "대한민국", "한국", "republic
 
 from gemini_client import generate, get_client  # 재시도 + 대체 모델 기능 포함
 from figures import load_figures                 # 매뉴얼 그림(화면/사진) 위치 정보
+import storage
+from intent_model import classify                # 문의 분류 모델 (유형·긴급도, 서버에서 직접 실행)
+from routing import route                        # AI 티켓 이관 판단 (이관 여부·담당 팀·우선순위)
 
 FIG_MARK = re.compile(r"\{\{그림:(\d+-\d+)\}\}")  # 답변 속 그림 표시 형식: {{그림:30-5}}
 
@@ -49,8 +52,8 @@ def select_manual(product: str, country: str, model: str = ""):
     region = country_to_region(country)
     model_key = (model or "").strip().upper()
     common = None
-    with open(CATALOG, encoding="utf-8-sig") as f:
-        for row in csv.DictReader(f):
+    if True:
+        for row in storage.catalog_rows():
             if row["product"].lower() != (product or "").lower() or row["region"] != region:
                 continue
             models = [m.strip().upper() for m in row["models"].split(";") if m.strip()]
@@ -61,6 +64,45 @@ def select_manual(product: str, country: str, model: str = ""):
     return common
 
 
+# ── 권한: User < Partner < R&D. 문서마다 '최소 권한(min_role)'을 catalog에 적어 둠 ──
+ROLE_LEVEL = {"user": 0, "partner": 1, "rnd": 2}
+ROLE_LABEL = {"user": "User", "partner": "Partner", "rnd": "R&D"}
+PAGE_OFFSET = 1000   # 문서별 페이지 번호 구간: catalog 1번째 문서 1~999, 2번째 1001~1999 ...
+
+
+def normalize_role(role: str) -> str:
+    r = (role or "").strip().lower().replace("&", "").replace(" ", "").replace("_", "")
+    if r in ("rnd", "rd", "r&d", "연구소"):
+        return "rnd"
+    if r in ("partner", "dealer", "파트너"):
+        return "partner"
+    return "user"
+
+
+def select_manuals(product: str, country: str, model: str = "", role: str = "user"):
+    """권한으로 볼 수 있는 문서 중 제품군·모델·지역이 맞는 문서 목록 (catalog 순서 유지)
+    - product 칸이 * 이면 모든 제품군, region 칸이 ALL 이면 모든 지역, models 칸이 비면 모든 모델"""
+    level = ROLE_LEVEL[normalize_role(role)]
+    region = country_to_region(country)
+    model_key = (model or "").strip().upper()
+    out = []
+    if True:
+        for i, row in enumerate(storage.catalog_rows()):
+            if ROLE_LEVEL.get(normalize_role(row.get("min_role") or "user"), 0) > level:
+                continue
+            if row["product"] not in ("*", "") and row["product"].lower() != (product or "").lower():
+                continue
+            if row["region"] not in ("ALL", "") and row["region"] != region:
+                continue
+            models = [m.strip().upper() for m in row["models"].split(";") if m.strip()]
+            if models and model_key not in models:
+                continue
+            row = dict(row, _offset=i * PAGE_OFFSET)
+            if (storage.index_dir(row["manual_id"]) / f"{row['manual_id']}.json").exists():
+                out.append(row)
+    return out
+
+
 # ─────────────────────────────────────────────
 # ② 매뉴얼 검색 (임베딩 유사도 + 키워드 일치)
 # ─────────────────────────────────────────────
@@ -69,8 +111,9 @@ _index_cache = {}
 
 def load_index(manual_id: str):
     if manual_id not in _index_cache:
-        pages = json.loads((INDEX_DIR / f"{manual_id}.json").read_text(encoding="utf-8"))
-        npy = INDEX_DIR / f"{manual_id}.npy"
+        idx = storage.index_dir(manual_id)
+        pages = json.loads((idx / f"{manual_id}.json").read_text(encoding="utf-8"))
+        npy = idx / f"{manual_id}.npy"
         vecs = np.load(npy) if npy.exists() else None
         if vecs is not None and len(vecs) != len(pages):
             print(f"⚠ 임베딩 개수({len(vecs)})가 페이지 수({len(pages)})와 달라 키워드 검색만 사용합니다. "
@@ -109,11 +152,11 @@ def keyword_score(query: str, page_text: str) -> float:
 GLOSSARY = BASE / "data" / "glossary.csv"
 
 
-def expand_query(query: str) -> str:
+def expand_query(query: str, use_glossary: bool = True) -> str:
     """'라벨폼' 처럼 매뉴얼에 없는 표현을 매뉴얼 용어로 확장 + 'm1510' 같은 메뉴코드 정리"""
     extra = []
     q_nospace = query.replace(" ", "").lower()
-    if GLOSSARY.exists():
+    if use_glossary and GLOSSARY.exists():
         with open(GLOSSARY, encoding="utf-8-sig") as f:
             for row in csv.DictReader(f):
                 if row["term"].replace(" ", "").lower() in q_nospace:
@@ -198,10 +241,13 @@ def embed_query(query: str):
     return v / (np.linalg.norm(v) + 1e-9)
 
 
-def search(manual_id: str, query: str, top_k: int = TOP_K):
-    """질문과 관련성이 높은 페이지 top_k개 반환"""
+def search(manual_id: str, query: str, top_k: int = TOP_K,
+           use_embedding: bool = True, use_toc: bool = True, use_glossary: bool = True):
+    """질문과 관련성이 높은 페이지 top_k개 반환 (use_* 옵션은 성능 비교 실험용)"""
     pages, vecs = load_index(manual_id)
-    query = expand_query(query)
+    query = expand_query(query, use_glossary)
+    if not use_embedding:
+        vecs = None
 
     kw = np.array([keyword_score(query, p["text"]) for p in pages])
     if kw.max() > 0:
@@ -219,7 +265,7 @@ def search(manual_id: str, query: str, top_k: int = TOP_K):
         score = kw
 
     # 목차에서 메뉴 이름/코드가 맞는 쪽에 가산점
-    for page_no, b in toc_boost(manual_id, query).items():
+    for page_no, b in (toc_boost(manual_id, query).items() if use_toc else []):
         score[page_no - 1] += b
 
     # 목차 페이지, 빈 페이지는 제외
@@ -239,53 +285,57 @@ class GeminiAnswer(BaseModel):
     found: bool            # 매뉴얼에서 해결 방법을 찾았는지
     escalate: bool         # 기술문의(연구소/AS) 접수가 필요한지
     escalate_reason: str   # 접수가 필요한 이유 (없으면 빈 문자열)
-    used_pages: list[int]  # 답변 근거로 사용한 PDF 페이지 번호
+    used_pages: list[int]  # 답변 근거로 사용한 발췌의 '문서 페이지' 번호
 
 
 SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
 규칙:
-1. 반드시 [매뉴얼 발췌] 안의 내용만 근거로 답한다. 매뉴얼에 없는 메뉴코드, 수치, 절차를 지어내지 않는다.
+1. 반드시 [문서 발췌] 안의 내용만 근거로 답한다. 발췌에 없는 메뉴코드, 수치, 절차를 지어내지 않는다.
 2. 답변은 한국어로, 사용자가 바로 따라 할 수 있게 번호 단계로 짧게 쓴다. 메뉴코드(예: MENU 1732)는 그대로 표기한다.
    - 첫 줄은 한 문장 요약, 그다음 "1. ", "2. " 단계는 반드시 각각 새 줄(\n)에서 시작한다.
    - 그림 표시 {{그림:ID}} 는 문장 안에 넣지 말고 반드시 단독 한 줄로 쓴다.
-3. 매뉴얼에서 해결 방법을 찾지 못하면 found=false, escalate=true 로 하고 "매뉴얼에서 확인되지 않아 기술문의 접수가 필요합니다"라고 안내한다.
-4. 매뉴얼이 'A/S 센터로 문의' 또는 수리가 필요하다고 안내하는 경우, 그 의미를 설명하고 escalate=true 로 한다.
-5. used_pages 에는 실제로 근거로 쓴 발췌의 PDF 페이지 번호만 넣는다.
+3. 발췌에서 해결 방법을 찾지 못하면 found=false, escalate=true 로 하고 "매뉴얼에서 확인되지 않아 기술문의 접수가 필요합니다"라고 안내한다.
+4. 문서가 'A/S 센터로 문의' 또는 수리가 필요하다고 안내하는 경우, 그 의미를 설명하고 escalate=true 로 한다.
+5. used_pages 에는 실제로 근거로 쓴 발췌 머리의 '문서 페이지' 번호만 넣는다.
 6. 저울의 키(버튼)는 매뉴얼 표기처럼 대괄호로 표시한다. 예: '저장키를 누른다' → [저장] 키, '이송키' → [이송] 키, [취소], [실행], [발행], [영점], [용기]
 7. 메뉴 진입 경로는 'MENU 1732 (라벨/티켓 크기)'처럼 메뉴코드와 이름을 함께 쓴다.
-8. 각 발췌 아래 [그림 목록]이 있다. 사용자가 따라 할 때 화면/그림을 보면 도움이 되는 단계가 있으면,
-   그 단계 문장 바로 다음 줄에 {{그림:ID}} 형식으로 넣는다. (예: {{그림:30-5}})
-   - 답변의 각 단계마다, 그 단계와 '주변 설명'이 맞는 그림이 있으면 반드시 그 단계 바로 아래에 넣는다.
-     (챗봇 답변은 단계별 설명 + 그림으로 보여주는 것이 원칙)
-   - 목록에 있는 ID만 사용한다. 같은 그림을 두 번 넣지 않는다.
+8. 각 발췌 아래 [그림 목록]이 있다. 답변의 각 단계마다, 그 단계와 '주변 설명'이 맞는 그림이 있으면
+   그 단계 문장 바로 다음 줄에 {{그림:ID}} 형식으로 넣는다. (예: {{그림:30-5}}) 목록에 있는 ID만, 같은 그림은 한 번만 쓴다.
+9. 문의자 권한에 맞춰 답한다.
+   - User(일반 사용자): 봉인 해제, CAL·캘리브레이션 메뉴(8000번대), 보드·로드셀·모듈 교체처럼 기술자가 해야 하는 작업은
+     절차를 안내하지 말고 "기술자 점검이 필요합니다"라고 한 뒤 escalate=true 로 한다.
+   - Partner / R&D: 트러블슈팅 가이드 발췌가 있으면 그 점검 순서를 우선 안내한다.
+10. [첨부 사진 분석]이 있으면 첫 줄에서 "올려주신 사진은 ○○로 보입니다"처럼 언급하고, 읽은 글자(에러코드)를 근거로 답한다.
+    '같은 장면' 페이지가 있으면 그 페이지 내용을 우선 사용한다. 영문 발췌도 한국어로 설명한다.
 """
 
 
-def generate_answer(question: str, ctx: dict, pages: list):
+def generate_answer(question: str, ctx: dict, hits: list):
     from google.genai import types
 
-    figs = load_figures(ctx["manual_id"])
-
-    def fig_list(page_no):
-        items = figs.get(str(page_no), [])
+    def fig_list(h):
+        items = load_figures(h["manual_id"]).get(str(h["page"]), [])
         if not items:
             return "[그림 목록] 없음"
         return "[그림 목록]\n" + "\n".join(
-            f"- {f['id']}: 위에서 {i}번째 그림 / 주변 설명: {f['context'] or '(없음)'}"
+            f"- {h['gpage']}-{f['id'].split('-')[1]}: 위에서 {i}번째 그림 / 주변 설명: {f['context'] or '(없음)'}"
             for i, f in enumerate(items, 1))
 
     excerpts = "\n\n".join(
-        f"--- [PDF {p['page']}페이지 / 매뉴얼 표기 {p['printed_page']}쪽] ---\n{p['text'][:3500]}\n{fig_list(p['page'])}"
-        for p in pages
+        f"--- [{h['manual_name']} / 문서 페이지 {h['gpage']} / 매뉴얼 표기 {h['printed_page']}쪽] ---\n"
+        f"{h['text'][:3500]}\n{fig_list(h)}"
+        for h in hits
     )
     prompt = f"""[문의 제품 정보]
 제품군: {ctx.get('product')} / 모델: {ctx.get('model')} / 국가: {ctx.get('country')}
-펌웨어: {ctx.get('firmware')} / 리비전: {ctx.get('revision')} / 문의자 권한: {ctx.get('role')}
+펌웨어: {ctx.get('firmware')} / 리비전: {ctx.get('revision')} / 문의자 권한: {ROLE_LABEL[ctx['role']]}
+문의 분류(참고): {ctx.get('category')} / 긴급도 {ctx.get('urgency')}
+첨부 사진 분석(이미지 AI 결과): {ctx.get('photos') or '없음'}
 
 [문의 내용]
 {question}
 
-[매뉴얼 발췌: {ctx.get('manual_name')}]
+[문서 발췌]
 {excerpts}
 """
     res, used_model = generate(
@@ -318,13 +368,12 @@ STEP_MATCH_MIN = 0.35   # 단계 문장과 그림 주변 설명이 이 비율 �
 MAX_FIGURES = 8
 
 
-def attach_step_figures(answer_text: str, used: list, pages: list, manual_id: str):
-    """답변을 줄(단계) 단위로 보면서, 그림이 없는 단계에 내용이 맞는 그림을 바로 아래 삽입"""
-    figs = load_figures(manual_id)
-    candidates = [f for p in pages for f in figs.get(str(p), []) if f["context"]]
+def attach_step_figures(answer_text: str, used: list, candidates: list):
+    """답변을 줄(단계) 단위로 보면서, 그림이 없는 단계에 내용이 맞는 그림을 바로 아래 삽입
+    candidates: [{"id": 전역 그림ID, "context": 주변 설명}]"""
+    candidates = [c for c in candidates if c["context"]]
     if not candidates:
         return answer_text, used
-
     used = list(used)
     lines = answer_text.split("\n")
     out = []
@@ -336,87 +385,155 @@ def attach_step_figures(answer_text: str, used: list, pages: list, manual_id: st
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         if FIG_MARK.search(nxt):
             continue                        # 이미 이 단계 아래에 그림이 있음
-        scored = [(keyword_score(step, f["context"]), f) for f in candidates if f["id"] not in used]
+        scored = [(keyword_score(step, c["context"]), c) for c in candidates if c["id"] not in used]
         scored = [x for x in scored if x[0] >= STEP_MATCH_MIN]
         if not scored:
             continue
         best = max(x[0] for x in scored)
-        # 같은 설명에 그림이 2개(도면 + 사진)인 경우도 함께 표시
-        for sc, f in sorted(scored, key=lambda x: -x[0]):
+        for sc, c in sorted(scored, key=lambda x: -x[0]):   # 같은 설명의 그림 2개(도면+사진)도 함께
             if sc >= best - 0.05 and len(used) < MAX_FIGURES:
-                out.append("{{그림:%s}}" % f["id"])
-                used.append(f["id"])
+                out.append("{{그림:%s}}" % c["id"])
+                used.append(c["id"])
     return "\n".join(out), used
 
 
 # ─────────────────────────────────────────────
 # ④ 전체 처리
 # ─────────────────────────────────────────────
-def answer(question: str, product: str, model: str = "", country: str = "",
-           firmware: str = "", revision: str = "", role: str = "User") -> dict:
-    t0 = time.time()
-    ctx = dict(product=product, model=model, country=country,
-               firmware=firmware, revision=revision, role=role)
+def search_manuals(manuals: list, query: str, top_k: int = TOP_K):
+    """권한으로 허용된 여러 문서를 각각 검색한 뒤 점수순으로 합침 (문서마다 페이지 번호 구간을 달리 함)"""
+    hits = []
+    for m in manuals:
+        for h in search(m["manual_id"], query, top_k=top_k):
+            hits.append(dict(h, manual_id=m["manual_id"], manual_name=m["manual_name"],
+                             gpage=m["_offset"] + h["page"]))
+    hits.sort(key=lambda h: -h["score"])
+    return hits[:top_k]
 
-    manual = select_manual(product, country, model)
-    if manual is None:
-        # 매뉴얼이 없는 조합 → Gemini 호출 없이 바로 기술문의 접수 안내
-        region = "국내(KOR)" if country_to_region(country) == "KR" else "해외(ENG)"
+
+def analyze_photos(images: list, manuals: list) -> list:
+    """첨부 사진 분석 (CLIP 벡터 + OCR, 서버 안에서 실행). 실패해도 답변은 계속"""
+    if not images:
+        return []
+    try:
+        from image_ai import analyze_photo
+    except Exception as e:
+        print(f"⚠ 이미지 AI 불러오기 실패: {e}")
+        return []
+    allowed = {m["manual_id"] for m in manuals}
+    offset = {m["manual_id"]: m["_offset"] for m in manuals}
+    out = []
+    for data in images[:3]:
+        try:
+            r = analyze_photo(data, allowed)
+            for mt in r["matches"]:
+                mt["gpage"] = offset[mt["manual_id"]] + mt["page"]
+            out.append(r)
+        except Exception as e:
+            print(f"⚠ 사진 분석 실패: {e}")
+    return out
+
+
+def photo_note(photos: list) -> str:
+    """Gemini 프롬프트에 넣을 사진 분석 요약 (Gemini는 사진을 직접 보지 않음)"""
+    lines = []
+    for i, p in enumerate(photos, 1):
+        same = [m for m in p["matches"] if m["same_scene"]]
+        scene = f" / 문서 페이지 {same[0]['gpage']}의 그림과 같은 장면(유사도 {same[0]['score']})" if same else ""
+        lines.append(f"사진{i}: {p['name']}(확률 {p['conf']}) / 읽은 글자: {p['text'] or '없음'}{scene}")
+    return "\n".join(lines)
+
+
+def answer(question: str, product: str, model: str = "", country: str = "",
+           firmware: str = "", revision: str = "", role: str = "User", images: list = None) -> dict:
+    t0 = time.time()
+    role = normalize_role(role)
+    question = (question or "").strip() or "첨부한 사진의 문제를 확인해 주세요"
+    intent = classify(question)            # ⓪ 문의 분류 (무료, 1ms) → 티켓·화면 표시에 사용
+    ctx = dict(product=product, model=model, country=country, firmware=firmware,
+               revision=revision, role=role, **intent)
+    base = {"role": ROLE_LABEL[role], **intent}
+
+    manuals = select_manuals(product, country, model, role)
+    if not manuals:
+        # 볼 수 있는 문서가 없는 조합 → Gemini 호출 없이 바로 기술문의 접수 안내
+        region = "국내(KOR)" if country_to_region(country) == "KR" else "해외(UN)"
         return {
+            **base,
             "answer": f"현재 **{product} {model} / {region}** 매뉴얼이 등록되어 있지 않아 자동 안내가 어렵습니다.\n"
                       f"기술문의를 접수해 주시면 담당자가 확인 후 답변드리겠습니다.",
-            "found": False,
-            "escalate": True,
-            "escalate_reason": "해당 모델/지역의 매뉴얼 미등록",
-            "manual": None,
-            "figures": [],
-            "sources": [],
+            "found": False, "escalate": True, "escalate_reason": "해당 모델/지역의 매뉴얼 미등록",
+            **route(intent, False, True, "해당 모델/지역의 매뉴얼 미등록"),
+            "manual": None, "manual_id": None, "documents": [], "figures": [], "sources": [],
             "elapsed_ms": int((time.time() - t0) * 1000),
         }
 
-    ctx["manual_name"] = manual["manual_name"]
-    ctx["manual_id"] = manual["manual_id"]
-    rewritten = rewrite_query(question, manual["manual_id"])
-    hits = search(manual["manual_id"], (question + " " + rewritten).strip())
+    primary = manuals[0]
+    photos = analyze_photos(images, manuals)            # 사진 → 종류·글자·같은 장면 (이미지 AI)
+    photo_hint = " ".join(p["search_hint"] for p in photos)
+    rewritten = rewrite_query((question + " " + photo_hint).strip(), primary["manual_id"])
+    hits = search_manuals(manuals, (question + " " + photo_hint + " " + rewritten).strip())
+
+    # 사진과 '같은 장면'인 매뉴얼 페이지는 검색 결과에 꼭 포함
+    seen = {h["gpage"] for h in hits}
+    mid_info = {m["manual_id"]: m for m in manuals}
+    for p in photos:
+        for mt in p["matches"]:
+            if mt["same_scene"] and mt["gpage"] not in seen:
+                page = load_index(mt["manual_id"])[0][mt["page"] - 1]
+                hits.insert(0, dict(page, score=mt["score"], manual_id=mt["manual_id"],
+                                    manual_name=mid_info[mt["manual_id"]]["manual_name"], gpage=mt["gpage"]))
+                seen.add(mt["gpage"])
+    hits = hits[:TOP_K + 2]
+    ctx["photos"] = photo_note(photos)
     result, used_model = generate_answer(question, ctx, hits)
 
     # 줄바꿈 정리: 그림 표시는 단독 줄로, 번호 단계(1. 2. ...)는 새 줄에서 시작
     answer_text = normalize_layout(result.answer)
 
-    # 답변에 들어간 그림 표시 중 실제로 존재하는 그림만 남김 (없는 ID는 제거)
-    all_figs = {f["id"]: f for v in load_figures(manual["manual_id"]).values() for f in v}
-    allowed_pages = {h["page"] for h in hits}
+    # 검색된 페이지의 그림만 후보 (전역 ID = 문서페이지-번호)
+    fig_map = {}
+    for h in hits:
+        for f in load_figures(h["manual_id"]).get(str(h["page"]), []):
+            gid = f"{h['gpage']}-{f['id'].split('-')[1]}"
+            fig_map[gid] = {"id": gid, "page": h["gpage"], "manual_id": h["manual_id"],
+                            "local_id": f["id"], "context": f["context"]}
+
     figures_used = []
     for fid in FIG_MARK.findall(answer_text):
-        if fid in all_figs and int(fid.split("-")[0]) in allowed_pages and fid not in figures_used:
+        if fid in fig_map and fid not in figures_used:
             figures_used.append(fid)
-        elif fid not in figures_used:
-            answer_text = answer_text.replace("{{그림:%s}}" % fid, "")
+        elif fid not in fig_map:
+            answer_text = answer_text.replace("{{그림:%s}}" % fid, "")   # 없는 그림 ID 제거
 
-    # 각 단계(줄)마다 그림이 빠져 있으면 → 근거 페이지 그림 중 그 단계와 맞는 그림을 바로 아래에 자동 삽입
-    if result.found:
+    used_pages = set(result.used_pages) or {h["gpage"] for h in hits}
+    if result.found:   # 단계에 그림이 빠졌으면 근거 페이지 그림 중 맞는 것을 자동 삽입
         answer_text, figures_used = attach_step_figures(
-            answer_text, figures_used, result.used_pages or [h["page"] for h in hits], manual["manual_id"])
+            answer_text, figures_used, [v for v in fig_map.values() if v["page"] in used_pages])
 
     answer_text = re.sub(r"\n[ \t]*\n[ \t]*\n+", "\n\n", answer_text).strip()
+    board_user = role == "user" and any(p["type"] == "board" for p in photos)
 
-    used = set(result.used_pages) or {h["page"] for h in hits}
     sources = [
-        {"page": h["page"], "printed_page": h["printed_page"], "title": h["title"],
-         "score": h["score"], "snippet": h["text"][:200]}
-        for h in hits if h["page"] in used
+        {"page": h["page"], "gpage": h["gpage"], "printed_page": h["printed_page"], "title": h["title"],
+         "manual_id": h["manual_id"], "manual": h["manual_name"], "score": h["score"], "snippet": h["text"][:200]}
+        for h in hits if h["gpage"] in used_pages
     ]
     return {
+        **base,
         "answer": answer_text,
-        "figures": [{"id": fid, "page": int(fid.split("-")[0]),
-                     "context": all_figs[fid]["context"]} for fid in figures_used],
+        "figures": [fig_map[fid] for fid in figures_used],
         "found": result.found,
         "escalate": result.escalate,
         "escalate_reason": result.escalate_reason,
-        "manual": manual["manual_name"],
-        "manual_id": manual["manual_id"],
+        **route(intent, result.found, result.escalate or board_user,
+                result.escalate_reason or ("메인보드·내부 사진: 기술자 점검 필요" if board_user else "")),
+        "photo_analysis": [{k: p[k] for k in ("type", "name", "conf", "text", "matches")} for p in photos],
+        "manual": " / ".join(dict.fromkeys(s["manual"] for s in sources)) or primary["manual_name"],
+        "manual_id": primary["manual_id"],
+        "documents": [m["manual_name"] for m in manuals],
         "sources": sources,
-        "retrieved_pages": [h["page"] for h in hits],
+        "retrieved_pages": [h["gpage"] for h in hits],
         "model_used": used_model,
         "search_query": rewritten,
         "elapsed_ms": int((time.time() - t0) * 1000),
