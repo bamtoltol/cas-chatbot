@@ -208,7 +208,13 @@ def read_text(img: Image.Image) -> str:
         return ""
     try:
         res, _ = _state["ocr"](np.asarray(img.convert("RGB"))[:, :, ::-1])
-        lines = [r[1] for r in (res or []) if r[2] >= 0.5]
+        lines = []
+        for r in (res or []):                      # 결과: [좌표, 글자, 점수] (버전에 따라 점수가 문자열)
+            try:
+                if float(r[2]) >= 0.5:
+                    lines.append(str(r[1]))
+            except (TypeError, ValueError, IndexError):
+                continue
         return re.sub(r"\s+", " ", " ".join(lines)).strip()[:200]
     except Exception as e:
         print(f"⚠ OCR 실패: {e}")
