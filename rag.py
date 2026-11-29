@@ -32,7 +32,7 @@ from gemini_client import generate, get_client  # 재시도 + 대체 모델 기�
 from figures import load_figures                 # 매뉴얼 그림(화면/사진) 위치 정보
 import storage
 from intent_model import classify                # 문의 분류 모델 (유형·긴급도, 서버에서 직접 실행)
-from routing import route                        # AI 티켓 이관 판단 (이관 여부·담당 팀·우선순위)
+from routing import ai_predict, route                        # AI 티켓 이관 판단 (이관 여부·담당 팀·우선순위)
 
 FIG_MARK = re.compile(r"\{\{그림:(\d+-\d+)\}\}")  # 답변 속 그림 표시 형식: {{그림:30-5}}
 
@@ -449,7 +449,9 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     t0 = time.time()
     role = normalize_role(role)
     question = (question or "").strip() or "첨부한 사진의 문제를 확인해 주세요"
-    intent = classify(question)            # ⓪ 문의 분류 (무료, 1ms) → 티켓·화면 표시에 사용
+    ai = ai_predict(question)              # ⓪ 이관 AI(e5+로지스틱 회귀): 유형·긴급도·이관·담당 팀
+    intent = ({k: ai[k] for k in ("category", "category_conf", "urgency")} if ai
+              else classify(question))     #    (학습 전이면 나이브 베이즈 분류 모델)
     ctx = dict(product=product, model=model, country=country, firmware=firmware,
                revision=revision, role=role, **intent)
     base = {"role": ROLE_LABEL[role], **intent}
@@ -463,7 +465,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
             "answer": f"현재 **{product} {model} / {region}** 매뉴얼이 등록되어 있지 않아 자동 안내가 어렵습니다.\n"
                       f"기술문의를 접수해 주시면 담당자가 확인 후 답변드리겠습니다.",
             "found": False, "escalate": True, "escalate_reason": "해당 모델/지역의 매뉴얼 미등록",
-            **route(intent, False, True, "해당 모델/지역의 매뉴얼 미등록"),
+            **route(intent, False, True, "해당 모델/지역의 매뉴얼 미등록", ai=ai),
             "manual": None, "manual_id": None, "documents": [], "figures": [], "sources": [],
             "elapsed_ms": int((time.time() - t0) * 1000),
         }
@@ -527,7 +529,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         "escalate": result.escalate,
         "escalate_reason": result.escalate_reason,
         **route(intent, result.found, result.escalate or board_user,
-                result.escalate_reason or ("메인보드·내부 사진: 기술자 점검 필요" if board_user else "")),
+                result.escalate_reason or ("메인보드·내부 사진: 기술자 점검 필요" if board_user else ""), ai=ai),
         "photo_analysis": [{k: p[k] for k in ("type", "name", "conf", "text", "matches")} for p in photos],
         "manual": " / ".join(dict.fromkeys(s["manual"] for s in sources)) or primary["manual_name"],
         "manual_id": primary["manual_id"],

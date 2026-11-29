@@ -183,6 +183,34 @@ def rebuild_images(x_admin_token: str | None = Header(default=None)):
     return {"ok": True, "message": "변환 시작 (몇 분 소요)"}
 
 
+def train_router():
+    import router_model
+    STATUS["_router"] = "학습 시작"
+    try:
+        rep = router_model.train(lambda m: STATUS.__setitem__("_router", m))
+        STATUS["_router"] = f"완료 ({rep['trained_at']})"
+    except Exception as e:
+        STATUS["_router"] = f"실패: {e}"
+        print(f"⚠ 이관 AI 학습 실패: {e}")
+
+
+@router.post("/admin/train-router")
+def train_router_api(x_admin_token: str | None = Header(default=None)):
+    """이관 AI(e5 + 로지스틱 회귀) 다시 학습 — 학습 데이터를 바꿨을 때"""
+    _check(x_admin_token)
+    threading.Thread(target=train_router, daemon=True).start()
+    return {"ok": True, "message": "학습 시작 (1~3분)"}
+
+
+@router.get("/admin/router-report")
+def router_report(x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import router_model
+    path = router_model.report_path()
+    rep = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return {"status": STATUS.get("_router", "대기"), "report": rep}
+
+
 @router.get("/admin/status")
 def admin_status(x_admin_token: str | None = Header(default=None)):
     _check(x_admin_token)
@@ -215,6 +243,8 @@ table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}td,th{b
 <h3>등록된 내부 문서 <button onclick="load()">새로고침</button></h3><table id="list"></table>
 <h3>사진 분석 AI 상태</h3><div id="img">-</div>
 <button onclick="rebuild()">공개 매뉴얼 그림 다시 변환</button>
+<h3>이관 AI (e5 + 로지스틱 회귀)</h3><div id="rt">-</div>
+<button onclick="trainR()">이관 AI 다시 학습</button><div id="rep"></div>
 <script>
 const H=()=>({'x-admin-token':document.getElementById('tok').value});
 async function up(){const f=document.getElementById('file').files[0];if(!f){msg('PDF를 선택하세요');return}
@@ -229,10 +259,20 @@ async function load(){const r=await fetch('/admin/documents',{headers:H()});cons
 async function status(){const r=await fetch('/admin/status',{headers:H()});if(!r.ok)return;const j=await r.json();
  document.getElementById('img').textContent=`그림 벡터 ${j.figure_vectors}개 / 사진 종류 판별 ${j.photo_types_ready?'준비됨':'준비 중'} / ${j.image_index}`}
 async function rebuild(){const r=await fetch('/admin/rebuild-images',{method:'POST',headers:H()});const j=await r.json();msg(r.ok?j.message:'오류: '+j.detail)}
+async function trainR(){const r=await fetch('/admin/train-router',{method:'POST',headers:H()});const j=await r.json();msg(r.ok?j.message:'오류: '+j.detail)}
+async function rep(){const r=await fetch('/admin/router-report',{headers:H()});if(!r.ok)return;const j=await r.json();
+ document.getElementById('rt').textContent='상태: '+j.status;const c=(j.report||{}).cv;if(!c)return;
+ const name={category:'유형',urgency:'긴급도',escalate:'이관 필요',team:'담당 팀'};const pct=x=>(x*100).toFixed(1)+'%';
+ let h='<table><tr><th>항목</th><th>개선 전 (나이브 베이즈)</th><th>개선 후 (e5+로지스틱)</th></tr>';
+ for(const k of Object.keys(name)){h+=`<tr><td>${name[k]}</td><td>${pct(c[k].before_nb)}</td><td>${pct(c[k].after_e5_lr)}${c[k].after_hybrid?' / 규칙 결합 '+pct(c[k].after_hybrid):''}</td></tr>`}
+ h+='</table><p>학습 문장 '+j.report.n_train+'개 · 5겹 교차검증 · '+j.report.trained_at+'</p>';
+ h+='<h4>오타·다른 표현 시험 ('+j.report.robust_score+' 정답)</h4><table><tr><th>문장</th><th>유형</th><th>이관</th></tr>'+
+  j.report.robust_tests.map(t=>`<tr><td>${t.text}</td><td>${t.category} ${t.category_ok?'✅':'❌'}</td><td>${t.escalate} (${(t.p_escalate*100).toFixed(0)}%) ${t.escalate_ok?'✅':'❌'}</td></tr>`).join('')+'</table>';
+ document.getElementById('rep').innerHTML=h}
 async function del(id){if(!confirmBox(id))return;const r=await fetch('/admin/documents/'+id,{method:'DELETE',headers:H()});msg(r.ok?'삭제됨':'삭제 실패');load()}
 function confirmBox(id){return document.getElementById('id').value===id||(msg('삭제하려면 위 문서 ID 칸에 '+id+' 를 입력한 뒤 다시 누르세요'),false)}
 const v=id=>document.getElementById(id).value;const msg=t=>document.getElementById('msg').textContent=t;
-setInterval(()=>{if(document.getElementById('tok').value){load();status()}},10000);
+setInterval(()=>{if(document.getElementById('tok').value){load();status();rep()}},10000);
 </script></html>"""
 
 

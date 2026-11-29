@@ -107,8 +107,17 @@ def decode_images(items: list) -> list:
 def warm_image_ai():
     """서버가 켜질 때 이미지 모델을 백그라운드로 미리 불러옴"""
     import threading
-    from image_ai import warmup
-    threading.Thread(target=warmup, daemon=True).start()
+
+    def run():
+        from image_ai import warmup
+        warmup()                                   # 이미지 AI (CLIP·OCR)
+        import router_model
+        import text_ai
+        text_ai.warmup()                           # 문장 의미 AI (e5)
+        if router_model.load() is None:            # 이관 AI가 아직 없으면 처음 한 번 자동 학습
+            from admin import train_router
+            train_router()
+    threading.Thread(target=run, daemon=True).start()
 
 
 @app.post("/classify")
