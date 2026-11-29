@@ -82,19 +82,21 @@ def normalize_role(role: str) -> str:
 def select_manuals(product: str, country: str, model: str = "", role: str = "user"):
     """권한으로 볼 수 있는 문서 중 제품군·모델·지역이 맞는 문서 목록 (catalog 순서 유지)
     - product 칸이 * 이면 모든 제품군, region 칸이 ALL 이면 모든 지역, models 칸이 비면 모든 모델"""
+    import products as P                          # 이름이 바뀐 제품군·모델도 현재 이름으로 맞춰 비교
     level = ROLE_LEVEL[normalize_role(role)]
     region = country_to_region(country)
-    model_key = (model or "").strip().upper()
+    prod_now = P.current_product(product).lower()
+    model_key = P.current_model(product, model).upper()
     out = []
     if True:
         for i, row in enumerate(storage.catalog_rows()):
             if ROLE_LEVEL.get(normalize_role(row.get("min_role") or "user"), 0) > level:
                 continue
-            if row["product"] not in ("*", "") and row["product"].lower() != (product or "").lower():
+            if row["product"] not in ("*", "") and P.current_product(row["product"]).lower() != prod_now:
                 continue
             if row["region"] not in ("ALL", "") and row["region"] != region:
                 continue
-            models = [m.strip().upper() for m in row["models"].split(";") if m.strip()]
+            models = [P.current_model(row["product"], m).upper() for m in row["models"].split(";") if m.strip()]
             if models and model_key not in models:
                 continue
             row = dict(row, _offset=i * PAGE_OFFSET)

@@ -44,6 +44,14 @@ def report_path():
     return model_path().with_name("router_report.json")
 
 
+def _now_kst():
+    from datetime import datetime, timedelta, timezone
+    return datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
+
+
+L2_GRID = [0.001, 0.01, 0.03, 0.1, 0.3]   # 규제 강도 후보 (클수록 확률이 덜 극단적)
+
+
 def load_rows():
     with open(TRAIN_CSV, encoding="utf-8-sig") as f:
         return [r for r in csv.DictReader(f) if r.get("escalate")]
@@ -51,7 +59,7 @@ def load_rows():
 
 # ── 로지스틱 회귀 (다중 분류, numpy) ─────────────
 class LogReg:
-    def fit(self, X, y, iters=400, lr=0.5):
+    def fit(self, X, y, iters=400, lr=0.5, l2=L2):
         self.classes = sorted(set(y))
         idx = {c: i for i, c in enumerate(self.classes)}
         Y = np.zeros((len(y), len(self.classes)), dtype=np.float32)
@@ -62,7 +70,7 @@ class LogReg:
         for _ in range(iters):
             P = self._softmax(X @ self.W + self.b)
             G = (P - Y) / len(y)
-            self.W -= lr * (X.T @ G + L2 * self.W)
+            self.W -= lr * (X.T @ G + l2 * self.W)
             self.b -= lr * G.sum(0)
         return self
 
@@ -96,28 +104,46 @@ def _confusion(truth, pred, classes):
 
 
 def evaluate(rows, X):
+    """5겹 교차검증: 개선 전(나이브 베이즈) vs 개선 후(e5+로지스틱, 규제 강도별) → 항목마다 최적 규제 선택"""
     from intent_model import NaiveBayes, urgency_rule
     texts = [r["text"] for r in rows]
     n = len(rows)
+    folds = _folds(n)
     result = {}
     for target in TARGETS:
         y = [r[target] for r in rows]
-        nb_pred, lr_pred = [None] * n, [None] * n
-        for test in _folds(n):
+        nb_pred = [None] * n
+        for test in folds:
             train = np.setdiff1d(np.arange(n), test)
             nb = NaiveBayes().fit([texts[i] for i in train], [y[i] for i in train])
-            lr = LogReg().fit(X[train], [y[i] for i in train])
-            preds, _ = lr.predict(X[test])
-            for j, i in enumerate(test):
+            for i in test:
                 nb_pred[i] = nb.predict(texts[i])[0]
-                lr_pred[i] = preds[j]
-        acc = lambda p: round(sum(a == b for a, b in zip(p, y)) / n, 3)
+        tuning = {}
+        for l2 in L2_GRID:
+            pred, conf, ll = [None] * n, [0.0] * n, 0.0
+            for test in folds:
+                train = np.setdiff1d(np.arange(n), test)
+                lr = LogReg().fit(X[train], [y[i] for i in train], l2=l2)
+                P = lr.proba(X[test])
+                for j, i in enumerate(test):
+                    k = int(P[j].argmax())
+                    pred[i], conf[i] = lr.classes[k], float(P[j, k])
+                    ll -= np.log(max(P[j, lr.classes.index(y[i])] if y[i] in lr.classes else 1e-6, 1e-6))
+            acc = sum(a == b for a, b in zip(pred, y)) / n
+            tuning[l2] = {"acc": round(float(acc), 3), "logloss": round(float(ll) / n, 3), "avg_conf": round(float(np.mean(conf)), 3), "pred": pred}
+        best = min(L2_GRID, key=lambda l: (-tuning[l]["acc"], tuning[l]["logloss"]))
         classes = sorted(set(y))
-        result[target] = {"before_nb": acc(nb_pred), "after_e5_lr": acc(lr_pred),
-                          "confusion_after": _confusion(y, lr_pred, classes)}
+        result[target] = {
+            "before_nb": round(sum(a == b for a, b in zip(nb_pred, y)) / n, 3),
+            "after_default": tuning[L2]["acc"],                 # 보정 전 (기본 규제)
+            "after_e5_lr": tuning[best]["acc"],                 # 보정 후 (최적 규제)
+            "best_l2": best,
+            "avg_conf_default": tuning[L2]["avg_conf"], "avg_conf_best": tuning[best]["avg_conf"],
+            "tuning": {str(l): {k: v for k, v in t.items() if k != "pred"} for l, t in tuning.items()},
+            "confusion_after": _confusion(y, tuning[best]["pred"], classes),
+        }
         if target == "category":
-            cat_lr = lr_pred
-    # 긴급도: 규칙 결합(하이브리드) 결과도 함께
+            cat_lr = tuning[best]["pred"]
     hybrid = [urgency_rule(texts[i], cat_lr[i]) for i in range(n)]
     result["urgency"]["after_hybrid"] = round(sum(a == r["urgency"] for a, r in zip(hybrid, rows)) / n, 3)
     return result
@@ -130,9 +156,9 @@ def train(progress=print):
     progress(f"학습 문장 {len(rows)}개 → 의미 벡터 변환")
     X = text_ai.embed([r["text"] for r in rows])
     progress("교차검증 평가 중")
-    report = {"n_train": len(rows), "trained_at": time.strftime("%Y-%m-%d %H:%M"), "cv": evaluate(rows, X)}
+    report = {"n_train": len(rows), "trained_at": _now_kst(), "cv": evaluate(rows, X)}
     progress("전체 데이터로 최종 학습")
-    models = {t: LogReg().fit(X, [r[t] for r in rows]) for t in TARGETS}
+    models = {t: LogReg().fit(X, [r[t] for r in rows], l2=report["cv"][t]["best_l2"]) for t in TARGETS}
     save(models)
     _cache.clear()
     report["robust_tests"] = []

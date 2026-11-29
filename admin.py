@@ -14,10 +14,17 @@ import time
 import numpy as np
 from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import HTMLResponse
+from pathlib import Path
+from pydantic import BaseModel
 
 import storage
 
 router = APIRouter()
+
+
+def now_kst() -> str:
+    from datetime import datetime, timedelta, timezone
+    return datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d %H:%M")
 STATUS = {}            # manual_id → 진행 상태 문구
 _build_lock = threading.Lock()
 
@@ -106,7 +113,7 @@ def _build(manual_id):
             _clear_caches(manual_id)
             _update_image_vectors(manual_id)
             _clear_caches(manual_id)
-            STATUS[manual_id] = f"완료 ({time.strftime('%Y-%m-%d %H:%M')})"
+            STATUS[manual_id] = f"완료 ({now_kst()})"
         except Exception as e:
             STATUS[manual_id] = f"실패: {e}"
             print(f"⚠ 내부 문서 변환 실패 {manual_id}: {e}")
@@ -139,10 +146,14 @@ async def upload(file: UploadFile = File(...), manual_id: str = Form(...), manua
 
 @router.get("/admin/documents")
 def list_docs(x_admin_token: str | None = Header(default=None)):
+    """공개(GitHub) + 내부 문서 전체 (관리 페이지 폴더 보기용)"""
     _check(x_admin_token)
-    return [{k: r[k] for k in ("manual_id", "manual_name", "models", "region", "min_role")}
-            | {"status": STATUS.get(r["manual_id"], "완료" if (storage.PRIVATE_DIR / "index" / f"{r['manual_id']}.json").exists() else "변환 안 됨")}
-            for r in _private_rows()]
+    out = []
+    for r in storage.catalog_rows():
+        built = (storage.index_dir(r["manual_id"]) / f"{r['manual_id']}.json").exists()
+        out.append({k: r.get(k, "") for k in ("manual_id", "manual_name", "product", "models", "region", "language", "min_role")}
+                   | {"private": r["_private"], "status": STATUS.get(r["manual_id"], "완료" if built else "변환 안 됨")})
+    return out
 
 
 @router.delete("/admin/documents/{manual_id}")
@@ -176,7 +187,7 @@ def rebuild_images(x_admin_token: str | None = Header(default=None)):
         try:
             build_all(image_ai.server_index_dir())
             image_ai.reload_index()
-            STATUS["_images"] = f"완료 ({time.strftime('%Y-%m-%d %H:%M')})"
+            STATUS["_images"] = f"완료 ({now_kst()})"
         except Exception as e:
             STATUS["_images"] = f"실패: {e}"
     threading.Thread(target=run, daemon=True).start()
@@ -220,62 +231,67 @@ def admin_status(x_admin_token: str | None = Header(default=None)):
             "photo_types_ready": bool(image_ai._type_vectors())}
 
 
-ADMIN_PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>내부 문서 관리</title>
-<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:32px auto;padding:0 16px;color:#222}
-label{display:block;margin:10px 0 4px;font-size:14px}input,select{width:100%;padding:8px;box-sizing:border-box}
-button{margin-top:14px;padding:10px 16px;background:#0b4ea2;color:#fff;border:0;border-radius:6px;cursor:pointer}
-table{width:100%;border-collapse:collapse;margin-top:12px;font-size:14px}td,th{border-bottom:1px solid #ddd;padding:6px;text-align:left}
-#msg{margin-top:10px;font-size:14px}</style>
-<h2>내부 문서 관리 (GitHub에 올리지 않는 문서)</h2>
-<label>관리자 비밀번호</label><input id="tok" type="password" autocomplete="off">
-<h3>문서 올리기</h3>
-<label>PDF 파일</label><input id="file" type="file" accept="application/pdf">
-<label>문서 ID (영문, 예: CL5200N_TS_EN)</label><input id="id" value="CL5200N_TS_EN">
-<label>문서 이름</label><input id="name" value="CL5200N 트러블슈팅 가이드(영문)">
-<label>제품군</label><input id="product" value="Label Scale">
-<label>적용 모델 (; 로 구분, 비우면 전체)</label><input id="models" value="CL5200N">
-<label>지역</label><select id="region"><option>ALL</option><option>KR</option><option>UN</option></select>
-<label>언어</label><select id="lang"><option value="en">영어</option><option value="ko">한국어</option></select>
-<label>공개 범위 (이 권한 이상만 검색·답변에 사용)</label>
-<select id="role"><option value="partner">Partner 이상</option><option value="rnd">R&D만</option><option value="user">전체(User 포함)</option></select>
-<button onclick="up()">올리기</button><div id="msg"></div>
-<h3>등록된 내부 문서 <button onclick="load()">새로고침</button></h3><table id="list"></table>
-<h3>사진 분석 AI 상태</h3><div id="img">-</div>
-<button onclick="rebuild()">공개 매뉴얼 그림 다시 변환</button>
-<h3>이관 AI (e5 + 로지스틱 회귀)</h3><div id="rt">-</div>
-<button onclick="trainR()">이관 AI 다시 학습</button><div id="rep"></div>
-<script>
-const H=()=>({'x-admin-token':document.getElementById('tok').value});
-async function up(){const f=document.getElementById('file').files[0];if(!f){msg('PDF를 선택하세요');return}
- const d=new FormData();d.append('file',f);d.append('manual_id',v('id'));d.append('manual_name',v('name'));
- d.append('product',v('product'));d.append('models',v('models'));d.append('region',v('region'));d.append('language',v('lang'));d.append('min_role',v('role'));
- msg('올리는 중...');const r=await fetch('/admin/documents',{method:'POST',headers:H(),body:d});const j=await r.json();
- msg(r.ok?j.message:('오류: '+j.detail));load()}
-async function load(){const r=await fetch('/admin/documents',{headers:H()});const j=await r.json();
- if(!r.ok){msg('오류: '+j.detail);return}
- document.getElementById('list').innerHTML='<tr><th>ID</th><th>이름</th><th>공개 범위</th><th>상태</th><th></th></tr>'+
- j.map(x=>`<tr><td>${x.manual_id}</td><td>${x.manual_name}</td><td>${x.min_role}</td><td>${x.status}</td><td><button onclick="del('${x.manual_id}')">삭제</button></td></tr>`).join('')}
-async function status(){const r=await fetch('/admin/status',{headers:H()});if(!r.ok)return;const j=await r.json();
- document.getElementById('img').textContent=`그림 벡터 ${j.figure_vectors}개 / 사진 종류 판별 ${j.photo_types_ready?'준비됨':'준비 중'} / ${j.image_index}`}
-async function rebuild(){const r=await fetch('/admin/rebuild-images',{method:'POST',headers:H()});const j=await r.json();msg(r.ok?j.message:'오류: '+j.detail)}
-async function trainR(){const r=await fetch('/admin/train-router',{method:'POST',headers:H()});const j=await r.json();msg(r.ok?j.message:'오류: '+j.detail)}
-async function rep(){const r=await fetch('/admin/router-report',{headers:H()});if(!r.ok)return;const j=await r.json();
- document.getElementById('rt').textContent='상태: '+j.status;const c=(j.report||{}).cv;if(!c)return;
- const name={category:'유형',urgency:'긴급도',escalate:'이관 필요',team:'담당 팀'};const pct=x=>(x*100).toFixed(1)+'%';
- let h='<table><tr><th>항목</th><th>개선 전 (나이브 베이즈)</th><th>개선 후 (e5+로지스틱)</th></tr>';
- for(const k of Object.keys(name)){h+=`<tr><td>${name[k]}</td><td>${pct(c[k].before_nb)}</td><td>${pct(c[k].after_e5_lr)}${c[k].after_hybrid?' / 규칙 결합 '+pct(c[k].after_hybrid):''}</td></tr>`}
- h+='</table><p>학습 문장 '+j.report.n_train+'개 · 5겹 교차검증 · '+j.report.trained_at+'</p>';
- h+='<h4>오타·다른 표현 시험 ('+j.report.robust_score+' 정답)</h4><table><tr><th>문장</th><th>유형</th><th>이관</th></tr>'+
-  j.report.robust_tests.map(t=>`<tr><td>${t.text}</td><td>${t.category} ${t.category_ok?'✅':'❌'}</td><td>${t.escalate} (${(t.p_escalate*100).toFixed(0)}%) ${t.escalate_ok?'✅':'❌'}</td></tr>`).join('')+'</table>';
- document.getElementById('rep').innerHTML=h}
-async function del(id){if(!confirmBox(id))return;const r=await fetch('/admin/documents/'+id,{method:'DELETE',headers:H()});msg(r.ok?'삭제됨':'삭제 실패');load()}
-function confirmBox(id){return document.getElementById('id').value===id||(msg('삭제하려면 위 문서 ID 칸에 '+id+' 를 입력한 뒤 다시 누르세요'),false)}
-const v=id=>document.getElementById(id).value;const msg=t=>document.getElementById('msg').textContent=t;
-setInterval(()=>{if(document.getElementById('tok').value){load();status();rep()}},10000);
-</script></html>"""
+PAGE_FILE = Path(__file__).parent / "admin_page.html"
 
 
 @router.get("/admin", response_class=HTMLResponse)
 def admin_page():
-    return ADMIN_PAGE
+    return PAGE_FILE.read_text(encoding="utf-8")
+
+
+# ── 제품·모델 목록 ─────────────────────────────
+@router.get("/products")
+def public_products():
+    """Lovable 챗봇 선택창용 (로그인 불필요): {제품군: [모델…]}"""
+    import products
+    return products.visible()
+
+
+@router.get("/admin/products")
+def admin_products(x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import products
+    return products.full()
+
+
+class ProductsBody(BaseModel):
+    products: list[dict]
+
+
+@router.post("/admin/products")
+def save_products(body: ProductsBody, x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import products
+    try:
+        r = products.save(body.products)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    for row in _private_rows():
+        _clear_caches(row["manual_id"])
+    return r
+
+
+# ── 문서 정보 수정 (PDF 다시 올리지 않고) ────────
+class DocPatch(BaseModel):
+    manual_name: str | None = None
+    product: str | None = None
+    models: str | None = None
+    region: str | None = None
+    language: str | None = None
+    min_role: str | None = None
+
+
+@router.patch("/admin/documents/{manual_id}")
+def patch_doc(manual_id: str, body: DocPatch, x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    rows = _private_rows()
+    row = next((r for r in rows if r["manual_id"] == manual_id), None)
+    if not row:
+        raise HTTPException(404, "내부 문서만 수정할 수 있습니다.")
+    for k, v in body.model_dump(exclude_none=True).items():
+        row[k] = v.strip() if isinstance(v, str) else v
+    if row.get("min_role") not in ("user", "partner", "rnd"):
+        raise HTTPException(400, "공개 범위 값이 올바르지 않습니다.")
+    _write_catalog(rows)
+    _clear_caches(manual_id)
+    return {"ok": True, "message": f"{row['manual_name']} 정보를 수정했어요."}

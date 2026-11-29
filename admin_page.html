@@ -1,0 +1,544 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CAS 서버 관리</title>
+<style>
+:root{--blue:#0b4ea2;--blue-50:#eaf1fb;--blue-100:#cfe0f6;--ink:#1d2433;--sub:#5b6474;--muted:#8a92a1;--line:#e4e7ec;--bg:#f5f6f8;
+--green:#1f8a4c;--green-50:#e7f5ec;--red:#c0392b;--red-50:#fdecea;--amber:#a86200;--amber-50:#fff4e0;--gray-50:#f0f2f5}
+*{box-sizing:border-box}
+body{margin:0;font-family:Pretendard,"Apple SD Gothic Neo","Malgun Gothic",system-ui,sans-serif;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.55}
+button{font:inherit;cursor:pointer}
+.top{background:var(--blue);color:#fff;display:flex;align-items:center;justify-content:space-between;padding:0 28px;height:56px}
+.top b{font-size:16px;font-weight:600;letter-spacing:-.2px}.top .sub{opacity:.75;font-size:13px;margin-left:10px}
+.top .right{display:flex;gap:10px;align-items:center}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12px;font-weight:500}
+.top .pill{background:rgba(255,255,255,.16);color:#fff}.dot{width:7px;height:7px;border-radius:50%;background:#5ee08f}
+.btn{white-space:nowrap;border:1px solid var(--line);background:#fff;color:var(--ink);padding:8px 14px;border-radius:8px;font-size:13px;font-weight:500}
+.btn:hover{border-color:#c9ced6}.btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}.btn.primary:hover{background:#093f84}
+.btn.ghost{background:transparent;border-color:rgba(255,255,255,.4);color:#fff}.btn.danger{color:var(--red);border-color:#f1c4bf}
+.btn:disabled{opacity:.5;cursor:default}
+.wrap{max-width:1040px;margin:0 auto;padding:24px 20px 60px}
+.banner{display:none;margin-bottom:16px;padding:12px 16px;border-radius:10px;font-weight:500}
+.banner.err{display:block;background:var(--red-50);color:var(--red);border:1px solid #f4c7c1}
+.banner.ok{display:block;background:var(--green-50);color:var(--green);border:1px solid #bfe3cc}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:20px}
+.tab{background:none;border:0;padding:10px 16px;font-size:14px;font-weight:500;color:var(--sub);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tab.on{color:var(--blue);border-bottom-color:var(--blue)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px}
+.card h3{margin:0 0 2px;font-size:15px;font-weight:600}.card .desc{color:var(--muted);font-size:12.5px;margin:0 0 14px}
+.card+.card,.grid2+.card,.card+.grid2{margin-top:16px}.grid2>.card{margin-top:0}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.kv{display:flex;gap:24px;margin:6px 0 16px}.kv div{display:flex;flex-direction:column}.kv .n{font-size:22px;font-weight:600;letter-spacing:-.3px}.kv .l{font-size:12px;color:var(--muted)}
+.chip{display:inline-flex;align-items:center;padding:2px 9px;border-radius:6px;font-size:12px;font-weight:500}
+.c-green{background:var(--green-50);color:var(--green)}.c-red{background:var(--red-50);color:var(--red)}.c-amber{background:var(--amber-50);color:var(--amber)}
+.c-blue{background:var(--blue-50);color:var(--blue)}.c-gray{background:var(--gray-50);color:var(--sub)}
+.metric{display:grid;grid-template-columns:90px 1fr 70px;gap:14px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.metric:first-of-type{border-top:0}.metric .name{font-weight:500}
+.bars{display:flex;flex-direction:column;gap:5px}
+.bar{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub)}
+.bar .track{flex:1;height:8px;background:var(--gray-50);border-radius:4px;overflow:hidden}
+.bar .fill{height:100%;border-radius:4px}.bar .v{width:92px;text-align:right;font-variant-numeric:tabular-nums}
+.f-before{background:#b8bfca}.f-after{background:var(--blue)}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--sub);margin-bottom:6px}.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+table{width:100%;border-collapse:collapse}th{font-size:12px;color:var(--muted);font-weight:500;text-align:left;padding:8px 10px;border-bottom:1px solid var(--line)}
+td{padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}tr:last-child td{border-bottom:0}
+.ok-ic{color:var(--green);font-weight:600}.no-ic{color:var(--red);font-weight:600}
+.form{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+label{display:block;font-size:12.5px;color:var(--sub);margin-bottom:5px;font-weight:500}
+input,select{width:100%;padding:9px 11px;border:1px solid var(--line);border-radius:8px;font:inherit;background:#fff;color:var(--ink)}
+input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--blue)}
+.full{grid-column:1/-1}
+.drop{border:1.5px dashed #c5ccd6;border-radius:10px;padding:22px;text-align:center;color:var(--sub);background:#fafbfc;cursor:pointer}
+.drop.has{border-color:var(--blue);background:var(--blue-50);color:var(--blue)}.drop b{display:block;font-size:14px;color:var(--ink);margin-bottom:2px}
+.seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{flex:1;border:0;background:#fff;padding:9px;font-size:13px;color:var(--sub)}
+.seg button+button{border-left:1px solid var(--line)}.seg button.on{background:var(--blue-50);color:var(--blue);font-weight:600}
+.actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+.login{max-width:380px;margin:80px auto;text-align:center}.login .card{padding:32px 28px;text-align:left}
+.login h2{margin:0 0 4px;font-size:18px;text-align:center}.login p{margin:0 0 20px;text-align:center;color:var(--muted);font-size:13px}
+.err-text{color:var(--red);font-size:12.5px;margin-top:8px;min-height:18px}
+.score{font-size:13px;font-weight:600}
+.empty{color:var(--muted);text-align:center;padding:24px}
+.hide{display:none}
+.docs-layout{display:grid;grid-template-columns:250px 1fr;gap:16px;align-items:start}
+.tree{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px;position:sticky;top:16px}
+.tree .node{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;border:0;background:none;text-align:left;padding:7px 10px;border-radius:7px;color:var(--ink);font-size:13.5px}
+.tree .node:hover{background:var(--gray-50)}.tree .node.on{background:var(--blue-50);color:var(--blue);font-weight:600}
+.tree .node .cnt{font-size:11.5px;color:var(--muted);font-weight:500;min-width:18px;text-align:right}.tree .node.on .cnt{color:var(--blue)}
+.tree .node.zero{color:var(--muted)}.tree .prod{font-weight:600;margin-top:6px}.tree .model{padding-left:30px;font-size:13px}
+.tree .caret{display:inline-block;width:14px;color:var(--muted);transition:transform .15s}.tree .open .prod .caret{transform:rotate(90deg)}
+.tree .ic{margin-right:6px}.tree hr{border:0;border-top:1px solid var(--line);margin:8px 4px}
+.crumb{font-size:15px;font-weight:600}.crumb span{color:var(--muted);font-weight:400;margin:0 6px}
+.toolbar{display:flex;gap:8px;align-items:center}.toolbar input{width:200px;padding:7px 10px}
+.mchips{display:flex;flex-wrap:wrap;gap:6px}.mchip{border:1px solid var(--line);background:#fff;border-radius:999px;padding:5px 11px;font-size:12.5px;color:var(--sub)}
+.mchip.on{background:var(--blue-50);border-color:var(--blue-100);color:var(--blue);font-weight:600}
+.tag{display:inline-block;padding:1px 7px;border-radius:5px;font-size:11.5px;background:var(--gray-50);color:var(--sub);margin:1px 3px 1px 0}
+.doc-name{font-weight:500}.doc-id{font-family:ui-monospace,Consolas,monospace;font-size:11.5px;color:var(--muted)}
+.upload{margin-bottom:16px}
+.pcard .models{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.mitem{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:8px;padding:5px 6px 5px 11px;background:#fff;font-size:13px}
+.mitem.hidden-m{background:var(--gray-50);color:var(--muted);text-decoration:line-through}
+.mitem.changed{border-color:#f0c27a;background:var(--amber-50)}
+.mitem .ib{border:0;background:none;color:var(--muted);padding:2px 5px;border-radius:5px;font-size:12px}.mitem .ib:hover{background:var(--gray-50);color:var(--ink)}
+.mitem input{width:110px;padding:3px 6px;font-size:13px}
+.was{font-size:11px;color:var(--amber);margin-left:2px}
+.addm{display:inline-flex;gap:6px;flex-shrink:0;align-items:center;height:fit-content}.addm input{width:140px;padding:6px 9px;font-size:13px}
+.mtable td{padding:9px 10px}.mtable tr.hidden-row td{color:var(--muted)}.mtable tr.hidden-row .mn{text-decoration:line-through}
+.mtable tr.changed-row{background:var(--amber-50)}.mtable .num{color:var(--muted);font-variant-numeric:tabular-nums}
+.mtable .mn{font-weight:500}.mtable input{padding:5px 8px;font-size:13px;max-width:220px}
+.mtable.reorder tr[draggable]{cursor:grab}.mtable.reorder tr.dragging{opacity:.4}.mtable.reorder tr.over td{border-top:2px solid var(--blue)}
+.handle{color:var(--muted);font-size:15px;letter-spacing:-2px;user-select:none}
+.mtable.reorder .act-col,.mtable.reorder ~ .addrow{display:none}
+.addrow{display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.addrow input{max-width:260px}
+.tree .addp{display:flex;gap:6px;padding:8px 4px 2px}.tree .addp input{padding:6px 8px;font-size:12.5px}.tree .addp .btn{padding:6px 9px;font-size:12.5px}
+.savebar{position:sticky;bottom:16px;display:none;align-items:center;justify-content:space-between;gap:12px;background:var(--ink);color:#fff;border-radius:12px;padding:12px 16px;margin-top:16px;box-shadow:0 6px 20px rgba(0,0,0,.15)}
+.savebar.show{display:flex}.savebar .btn{border:0}.docs-layout .card{margin-top:0}.chip,.tag{white-space:nowrap}
+@media(max-width:760px){.docs-layout{grid-template-columns:1fr}.tree{position:static}.grid2,.form{grid-template-columns:1fr}.metric{grid-template-columns:70px 1fr 60px}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div><b>CAS 기술지원</b><span class="sub">서버 관리</span></div>
+  <div class="right"><span class="pill" id="srv"><span class="dot"></span>서버 정상</span><button class="btn ghost hide" id="logout">로그아웃</button></div>
+</div>
+
+<!-- 로그인 -->
+<div class="login" id="loginView">
+  <div class="card">
+    <h2>관리자 로그인</h2>
+    <p>Railway 변수 ADMIN_TOKEN 에 넣은 비밀번호</p>
+    <label for="pw">관리자 비밀번호</label>
+    <input id="pw" type="password" autocomplete="off" placeholder="비밀번호 입력">
+    <div class="err-text" id="loginErr"></div>
+    <button class="btn primary" style="width:100%;margin-top:6px" id="loginBtn">들어가기</button>
+  </div>
+</div>
+
+<!-- 관리 화면 -->
+<div class="wrap hide" id="appView">
+  <div class="banner" id="banner"></div>
+  <div class="tabs">
+    <button class="tab on" data-tab="ai">AI 모델</button>
+    <button class="tab" data-tab="docs">내부 문서</button>
+    <button class="tab" data-tab="products">제품·모델</button>
+  </div>
+
+  <section id="tab-ai">
+    <div class="grid2">
+      <div class="card">
+        <div class="head"><div><h3>이관 AI</h3><p class="desc">허깅페이스 e5 문장 모델 + 로지스틱 회귀</p></div><span class="chip c-gray" id="rtStatus">-</span></div>
+        <div class="kv"><div><span class="n" id="rtN">-</span><span class="l">학습 문장</span></div><div><span class="n" id="rtRobust">-</span><span class="l">오타·다른 표현 시험</span></div><div><span class="n" id="rtTime" style="font-size:15px;padding-top:6px">-</span><span class="l">마지막 학습</span></div></div>
+        <button class="btn" id="trainBtn">다시 학습</button>
+      </div>
+      <div class="card">
+        <div class="head"><div><h3>사진 분석 AI</h3><p class="desc">CLIP 이미지 모델 + OCR</p></div><span class="chip c-gray" id="imgStatus">-</span></div>
+        <div class="kv"><div><span class="n" id="imgN">-</span><span class="l">비교용 매뉴얼 그림</span></div><div><span class="n" id="imgType">-</span><span class="l">사진 종류 판별</span></div></div>
+        <button class="btn" id="rebuildBtn">공개 매뉴얼 그림 다시 변환</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="head"><div><h3>성능 비교</h3><p class="desc" id="cvDesc">5겹 교차검증</p></div>
+        <div class="legend"><span><i class="f-before"></i>개선 전 · 나이브 베이즈</span><span><i class="f-after"></i>개선 후 · e5 + 로지스틱</span></div></div>
+      <div id="metrics"><div class="empty">학습 결과가 없습니다. '다시 학습'을 눌러 주세요.</div></div>
+    </div>
+
+    <div class="card hide" id="calibCard">
+      <div class="head"><div><h3>확률 보정 (규제 강도 자동 선택)</h3><p class="desc">규제 강도를 바꿔 가며 교차검증 → 정확도가 가장 높고 확률이 덜 극단적인 값을 항목마다 선택</p></div></div>
+      <table><thead><tr><th>항목</th><th>선택된 규제</th><th>정확도 (기본 → 보정)</th><th>평균 확신도 (기본 → 보정)</th></tr></thead><tbody id="calib"></tbody></table>
+    </div>
+
+    <div class="card">
+      <div class="head"><div><h3>오타·다른 표현 시험</h3><p class="desc">학습 데이터에 없는 문장으로 확인</p></div><span class="score" id="robustScore"></span></div>
+      <table><thead><tr><th>문장</th><th>유형</th><th>이관 (확률)</th></tr></thead><tbody id="robust"></tbody></table>
+    </div>
+  </section>
+
+  <section id="tab-docs" class="hide">
+    <div class="docs-layout">
+      <nav class="tree" id="tree"></nav>
+      <div>
+        <div class="card upload hide" id="uploadCard">
+          <div class="head"><div><h3>문서 올리기</h3><p class="desc">GitHub에 올리지 않는 내부 문서 · 서버가 직접 검색용·그림 변환</p></div><button class="btn" id="closeUp">닫기</button></div>
+          <div class="form">
+            <div class="full"><div class="drop" id="drop"><b>PDF 파일을 끌어다 놓거나 클릭해서 선택</b><span id="dropName">선택된 파일 없음</span></div>
+              <input type="file" id="file" accept="application/pdf" class="hide"></div>
+            <div><label>문서 ID (영문)</label><input id="fid" placeholder="예: CL5200N_TS_EN"></div>
+            <div><label>문서 이름</label><input id="fname" placeholder="예: CL5200N 트러블슈팅 가이드(영문)"></div>
+            <div><label>제품군</label><select id="fproduct"></select></div>
+            <div><label>지역 · 언어</label><div style="display:flex;gap:8px"><select id="fregion"><option value="ALL">전체 지역</option><option value="KR">국내(KR)</option><option value="UN">해외(UN)</option></select>
+              <select id="flang"><option value="ko">한국어</option><option value="en">영어</option></select></div></div>
+            <div class="full"><label>적용 모델 <span style="font-weight:400;color:var(--muted)">(아무것도 안 고르면 제품군 전체 모델)</span></label><div class="mchips" id="fmodels"></div></div>
+            <div class="full"><label>공개 범위 (이 권한 이상만 답변에 사용)</label>
+              <div class="seg" id="role"><button data-v="user">전체 (User 포함)</button><button data-v="partner" class="on">Partner 이상</button><button data-v="rnd">R&amp;D만</button></div></div>
+          </div>
+          <div class="actions"><button class="btn primary" id="upBtn">올리기</button></div>
+        </div>
+        <div class="card">
+          <div class="head" style="margin-bottom:10px"><div class="crumb" id="crumb">전체 문서</div>
+            <div class="toolbar"><input id="q" placeholder="문서 이름·ID 검색"><button class="btn primary" id="openUp">+ 문서 올리기</button></div></div>
+          <table><thead><tr><th>문서</th><th>구분</th><th>적용 모델</th><th>지역·언어</th><th>공개 범위</th><th>상태</th><th style="width:150px"></th></tr></thead><tbody id="docs"></tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-products" class="hide">
+    <div class="docs-layout">
+      <nav class="tree" id="ptree"></nav>
+      <div>
+        <div class="card">
+          <div class="head" style="margin-bottom:6px">
+            <div style="display:flex;align-items:center;gap:8px"><span class="crumb" id="pTitle">-</span>
+              <button class="btn" style="padding:3px 9px;font-size:12px" id="pRename">이름 수정</button></div>
+            <span style="display:flex;gap:8px;align-items:center"><span class="chip c-gray" id="pCount">-</span>
+              <button class="btn" id="orderBtn">순서 편집</button></span></div>
+          <p class="desc" id="pDesc">여기서 저장한 목록이 Lovable 챗봇의 제품군·모델 선택창과 문서 폴더에 그대로 쓰입니다. 표의 순서대로 Lovable에 나옵니다.</p>
+          <table class="mtable"><thead><tr><th style="width:44px">#</th><th>모델명</th><th style="width:110px">Lovable 표시</th><th style="width:90px">문서</th><th style="width:170px" class="act-col"></th></tr></thead>
+            <tbody id="mrows"></tbody></table>
+          <div class="addrow"><input id="newModel" placeholder="새 모델명 입력 후 Enter"><button class="btn" id="addModelBtn">+ 모델 추가</button></div>
+        </div>
+      </div>
+    </div>
+    <div class="savebar" id="savebar"><span id="saveText">변경 사항 있음</span>
+      <span style="display:flex;gap:8px"><button class="btn" id="undoP">되돌리기</button><button class="btn primary" id="saveP">저장 (Lovable에도 반영)</button></span></div>
+  </section>
+</div>
+
+<script>
+const DEMO = location.protocol === 'file:' || new URLSearchParams(location.search).has('demo');
+const DEMO_DATA = {
+  router: {status:'완료 (2026-11-29 19:37)', report:{n_train:140, trained_at:'2026-11-29 19:37', robust_score:'8/10',
+    cv:{category:{before_nb:.786,after_e5_lr:.80},urgency:{before_nb:.671,after_e5_lr:.686,after_hybrid:.843},escalate:{before_nb:.786,after_e5_lr:.879},team:{before_nb:.764,after_e5_lr:.779}},
+    robust_tests:[['저울 전원이 안 들어와요','에러·고장',1,'Y',1,1],['기계가 아예 안켜저요','에러·고장',1,'Y',1,1],['라밸이 비뚤어지게 붙어 나와요','에러·고장',1,'N',.01,1],
+      ['상품 새로 넣고 싶은데 어케해요','에러·고장',0,'N',0,1],['단가를 수정하려면 어떻게 하나요','사용법',1,'N',0,1],['견적 좀 보내주실 수 있나요','기타',1,'Y',1,1],
+      ['로드셀 갈아야 될 것 같아요','A/S·부품',1,'Y',1,1],['무게가 자꾸 튀어요','에러·고장',1,'Y',1,0],['손님 줄 서있는데 계산이 안돼요 빨리요','에러·고장',1,'Y',1,1],['와이파이 붙이는 법','기타',1,'N',0,1]]
+      .map(r=>({text:r[0],category:r[1],category_ok:!!r[2],escalate:r[3],p_escalate:r[4],escalate_ok:!!r[5]}))}},
+  status:{figure_vectors:517, photo_types_ready:true, image_index:'자동'},
+  products:{"Label Scale":["CL5000","CL5000J","CL3000","CL5200","CL5500","CL5500N","CL5200N","CL7200","CL7200-S/S2","CN1"],
+    "Simple Weight Scale":["SW-II","SW-1S","ER PLUS","EB","AD","DB","ER-JR","PB","PDN","PR-II"]},
+  docs:[{manual_id:'CL5200N_KOR',manual_name:'CL5000/5200/5500 국문 사용자매뉴얼',product:'Label Scale',models:'CL5000;CL5200;CL5200N;CL5500',region:'KR',language:'ko',min_role:'user',private:false,status:'완료'},
+        {manual_id:'CL5200N_TS_EN',manual_name:'CL5200N 트러블슈팅 가이드(영문)',product:'Label Scale',models:'CL5200N',region:'ALL',language:'en',min_role:'partner',private:true,status:'완료'}]
+};
+const $ = id => document.getElementById(id);
+let token = sessionStorage.getItem('admin_token') || '';
+const ROLE = {user:'전체', partner:'Partner 이상', rnd:'R&D만'};
+const NAME = {category:'유형', urgency:'긴급도', escalate:'이관 필요', team:'담당 팀'};
+
+async function api(path, opt = {}) {
+  if (DEMO) {
+    if (path === '/admin/router-report') return DEMO_DATA.router;
+    if (path === '/admin/status') return DEMO_DATA.status;
+    if (path === '/admin/documents' && !opt.method) return DEMO_DATA.docs;
+    if (path === '/admin/products' && !opt.method) return DEMO_DATA.products;
+    return {ok: true, message: '미리보기에서는 실행되지 않습니다'};
+  }
+  const r = await fetch(path, {...opt, headers: {...(opt.headers || {}), 'x-admin-token': token}});
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { logout('관리자 비밀번호가 틀렸습니다. Railway의 ADMIN_TOKEN 값을 그대로 붙여넣어 주세요.'); throw new Error('401'); }
+  if (!r.ok) throw new Error(j.detail || '요청 실패');
+  return j;
+}
+function banner(text, kind = 'ok') {
+  const b = $('banner'); b.className = 'banner ' + kind; b.textContent = text;
+  clearTimeout(banner.t); if (kind === 'ok') banner.t = setTimeout(() => b.className = 'banner', 4000);
+}
+function chip(text) {
+  const c = /완료|준비됨/.test(text) ? 'c-green' : /실패/.test(text) ? 'c-red' : /중|대기|시작/.test(text) ? 'c-amber' : 'c-gray';
+  return [c, text.replace(/\s*\(.*\)/, '')];
+}
+function setChip(el, text) { const [c, t] = chip(text); el.className = 'chip ' + c; el.textContent = t; }
+
+async function login() {
+  token = $('pw').value.trim();
+  if (!token && !DEMO) { $('loginErr').textContent = '비밀번호를 입력해 주세요.'; return; }
+  try {
+    await api('/admin/status');
+    sessionStorage.setItem('admin_token', token);
+    $('loginView').classList.add('hide'); $('appView').classList.remove('hide'); $('logout').classList.remove('hide');
+    refresh(); clearInterval(login.t); login.t = setInterval(refresh, 10000);
+  } catch (e) { if (e.message !== '401') $('loginErr').textContent = e.message; }
+}
+function logout(msg = '') {
+  token = ''; sessionStorage.removeItem('admin_token'); clearInterval(login.t);
+  $('appView').classList.add('hide'); $('loginView').classList.remove('hide'); $('logout').classList.add('hide');
+  $('loginErr').textContent = msg; $('pw').value = ''; $('pw').focus();
+}
+
+async function refresh() {
+  try {
+    if (!Object.keys(PRODUCTS).length) {
+      PRODUCTS_FULL = await api('/admin/products');
+      PRODUCTS = Object.fromEntries(Object.entries(PRODUCTS_FULL).map(([p, ms]) => [p, ms.filter(m => !(m && m.hidden)).map(m => typeof m === 'string' ? m : m.name)]));
+      fillProducts(); renderModelChips([]);
+    }
+    const [rt, st, docs] = await Promise.all([api('/admin/router-report'), api('/admin/status'), api('/admin/documents')]);
+    renderRouter(rt); renderStatus(st); renderDocs(docs);
+  } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
+}
+function renderStatus(s) {
+  $('imgN').textContent = s.figure_vectors + '개';
+  $('imgType').textContent = s.photo_types_ready ? '준비됨' : '준비 중';
+  setChip($('imgStatus'), s.photo_types_ready && s.figure_vectors ? '작동 중 · 완료' : '준비 중');
+}
+function renderRouter(rt) {
+  const r = rt.report || {};
+  setChip($('rtStatus'), rt.status || '대기');
+  $('rtN').textContent = r.n_train ? r.n_train + '개' : '-';
+  $('rtRobust').textContent = r.robust_score || '-';
+  $('rtTime').textContent = r.trained_at || '-';
+  if (!r.cv) return;
+  $('cvDesc').textContent = `학습 문장 ${r.n_train}개 · 5겹 교차검증`;
+  const pct = x => (x * 100).toFixed(1) + '%';
+  $('metrics').innerHTML = Object.keys(NAME).map(k => {
+    const c = r.cv[k], after = c.after_hybrid || c.after_e5_lr, d = (after - c.before_nb) * 100;
+    const extra = c.after_hybrid ? ` <span style="color:var(--muted)">(모델만 ${pct(c.after_e5_lr)})</span>` : '';
+    return `<div class="metric"><div class="name">${NAME[k]}${c.after_hybrid ? '<div style="font-size:11px;color:var(--muted);font-weight:400">규칙 결합</div>' : ''}</div>
+      <div class="bars">
+        <div class="bar"><div class="track"><div class="fill f-before" style="width:${c.before_nb * 100}%"></div></div><span class="v">${pct(c.before_nb)}</span></div>
+        <div class="bar"><div class="track"><div class="fill f-after" style="width:${after * 100}%"></div></div><span class="v"><b style="color:var(--ink)">${pct(after)}</b></span></div>
+        ${extra ? `<div style="font-size:11.5px;text-align:right">${extra}</div>` : ''}
+      </div>
+      <span class="chip ${d >= 0 ? 'c-green' : 'c-red'}" style="justify-self:end">${d >= 0 ? '+' : ''}${d.toFixed(1)}%p</span></div>`;
+  }).join('');
+  const hasCal = Object.values(r.cv).some(c => c.best_l2 !== undefined);
+  $('calibCard').classList.toggle('hide', !hasCal);
+  if (hasCal) $('calib').innerHTML = Object.keys(NAME).map(k => { const c = r.cv[k];
+    return `<tr><td>${NAME[k]}</td><td>${c.best_l2}</td><td>${pct(c.after_default)} → <b>${pct(c.after_e5_lr)}</b></td>
+      <td>${pct(c.avg_conf_default)} → <b>${pct(c.avg_conf_best)}</b></td></tr>`; }).join('');
+  const tests = r.robust_tests || [];
+  const ok = tests.filter(t => t.category_ok && t.escalate_ok).length;
+  $('robustScore').innerHTML = `<span class="chip ${ok >= tests.length * .8 ? 'c-green' : 'c-amber'}">${ok}/${tests.length} 정답</span>`;
+  $('robust').innerHTML = tests.map(t => `<tr><td>${t.text}</td>
+    <td>${t.category} <span class="${t.category_ok ? 'ok-ic' : 'no-ic'}">${t.category_ok ? '✓' : '✕'}</span></td>
+    <td>${t.escalate === 'Y' ? '이관' : '안 함'} <span style="color:var(--muted)">(${Math.round(t.p_escalate * 100)}%)</span> <span class="${t.escalate_ok ? 'ok-ic' : 'no-ic'}">${t.escalate_ok ? '✓' : '✕'}</span></td></tr>`).join('');
+}
+let PRODUCTS = {}, DOCS = [], SEL = {product: null, model: null}, OPEN = new Set();
+const modelsOf = d => (d.models || '').split(';').map(x => x.trim()).filter(Boolean);
+const inFolder = (d, p, m) => (!p || d.product === p || d.product === '*') && (!m || !modelsOf(d).length || modelsOf(d).includes(m));
+function renderDocs(docs) {
+  DOCS = docs; renderTree(); renderTable();
+}
+function renderTree() {
+  const n = (p, m) => DOCS.filter(d => inFolder(d, p, m)).length;
+  const node = (label, cnt, on, attrs, cls = '') => `<button class="node ${cls} ${on ? 'on' : ''} ${cnt ? '' : 'zero'}" ${attrs}><span>${label}</span><span class="cnt">${cnt}</span></button>`;
+  let h = node('<span class="ic">📚</span>전체 문서', DOCS.length, !SEL.product, 'data-p=""') + '<hr>';
+  for (const p of Object.keys(PRODUCTS)) {
+    const open = OPEN.has(p);
+    h += `<div class="${open ? 'open' : ''}">` + node(`<span class="caret">▸</span><span class="ic">📁</span>${p}`, n(p), SEL.product === p && !SEL.model, `data-p="${p}"`, 'prod') ;
+    if (open) h += PRODUCTS[p].map(m => node(m, n(p, m), SEL.product === p && SEL.model === m, `data-p="${p}" data-m="${m}"`, 'model')).join('');
+    h += '</div>';
+  }
+  $('tree').innerHTML = h;
+}
+function renderTable() {
+  const q = $('q').value.trim().toLowerCase();
+  const list = DOCS.filter(d => inFolder(d, SEL.product, SEL.model) && (!q || (d.manual_name + d.manual_id).toLowerCase().includes(q)));
+  $('crumb').innerHTML = SEL.product ? `${SEL.product}${SEL.model ? `<span>›</span>${SEL.model}` : ''}` : '전체 문서';
+  if (!list.length) { $('docs').innerHTML = `<tr><td colspan="7" class="empty">이 폴더에 등록된 문서가 없습니다.<br><button class="btn primary" style="margin-top:10px" onclick="openUpload()">+ 이 폴더에 문서 올리기</button></td></tr>`; return; }
+  const REG = {ALL: '전체', KR: '국내', UN: '해외'}, LANG = {ko: '한국어', en: '영어'};
+  $('docs').innerHTML = list.map(d => {
+    const [c] = chip(d.status), ms = modelsOf(d);
+    return `<tr><td><div class="doc-name">${d.manual_name}</div><div class="doc-id">${d.manual_id}</div></td>
+      <td><span class="chip ${d.private ? 'c-amber' : 'c-gray'}">${d.private ? '내부' : '공개'}</span></td>
+      <td>${ms.length ? ms.map(m => `<span class="tag">${m}</span>`).join('') : '<span class="tag">전체 모델</span>'}</td>
+      <td style="white-space:nowrap;color:var(--sub)">${REG[d.region] || d.region} · ${LANG[d.language] || d.language || '-'}</td>
+      <td><span class="chip c-blue">${ROLE[d.min_role] || d.min_role}</span></td><td><span class="chip ${c}">${d.status}</span></td>
+      <td style="text-align:right">${d.private ? `<span style="display:inline-flex;gap:6px"><button class="btn" data-edit="${d.manual_id}">수정</button><button class="btn danger" data-del="${d.manual_id}">삭제</button></span>` : '<span style="font-size:11.5px;color:var(--muted)">GitHub 관리</span>'}</td></tr>`;
+  }).join('');
+}
+$('tree').addEventListener('click', e => {
+  const b = e.target.closest('.node'); if (!b) return;
+  const p = b.dataset.p || null, m = b.dataset.m || null;
+  if (p && !m) { if (SEL.product === p && !SEL.model && OPEN.has(p)) OPEN.delete(p); else OPEN.add(p); }
+  SEL = {product: p, model: m}; renderTree(); renderTable();
+});
+$('q').oninput = renderTable;
+function fillProducts() {
+  $('fproduct').innerHTML = Object.keys(PRODUCTS).map(p => `<option>${p}</option>`).join('');
+  $('fproduct').onchange = () => renderModelChips([]);
+}
+function renderModelChips(selected) {
+  $('fmodels').innerHTML = (PRODUCTS[$('fproduct').value] || []).map(m => `<button type="button" class="mchip ${selected.includes(m) ? 'on' : ''}" data-m="${m}">${m}</button>`).join('');
+}
+$('fmodels').addEventListener('click', e => { const b = e.target.closest('.mchip'); if (b) b.classList.toggle('on'); });
+function openUpload() {
+  $('uploadCard').classList.remove('hide');
+  if (SEL.product) $('fproduct').value = SEL.product;
+  renderModelChips(SEL.model ? [SEL.model] : []);
+  $('uploadCard').scrollIntoView({behavior: 'smooth', block: 'start'});
+}
+$('openUp').onclick = () => { resetUploadCard(); openUpload(); };
+$('closeUp').onclick = () => { $('uploadCard').classList.add('hide'); resetUploadCard(); };
+
+// ── 제품·모델 관리 ─────────────────────────────
+// 편집용 구조: [{name, was, models:[{name, was, hidden}]}]  (was = 저장된 원래 이름)
+let PEDIT = null;
+const clone = o => JSON.parse(JSON.stringify(o));
+function toEdit(prod) {
+  return Object.entries(prod).map(([p, ms]) => ({name: p, was: p, models: ms.map(m => typeof m === 'string' ? {name: m, was: m, hidden: false} : {...m, was: m.name})}));
+}
+function dirty() {
+  const now = JSON.stringify(PEDIT.map(p => [p.name, p.models.map(m => [m.name, !!m.hidden])]));
+  const orig = JSON.stringify(toEdit(PRODUCTS_FULL).map(p => [p.name, p.models.map(m => [m.name, !!m.hidden])]));
+  return now !== orig;
+}
+let PRODUCTS_FULL = {}, PSEL = 0;
+function renderProducts() {
+  if (!PEDIT) PEDIT = toEdit(PRODUCTS_FULL);
+  PSEL = Math.min(PSEL, PEDIT.length - 1);
+  const changed = p => p.name !== p.was || p.models.some(m => m.name !== m.was || m.hidden);
+  $('ptree').innerHTML = PEDIT.map((p, i) => `<button class="node prod ${i === PSEL ? 'on' : ''}" data-pi="${i}">
+      <span><span class="ic">📁</span>${p.name}${p.was && p.name !== p.was ? ' <span class="was">수정됨</span>' : ''}${!p.was ? ' <span class="was">새 제품군</span>' : ''}</span>
+      <span class="cnt">${p.models.filter(m => !m.hidden).length}</span></button>`).join('')
+    + `<hr><div class="addp"><input id="newProd" placeholder="새 제품군"><button class="btn" id="addProd">추가</button></div>`;
+  const p = PEDIT[PSEL];
+  if (!p) { $('mrows').innerHTML = ''; return; }
+  $('pTitle').innerHTML = p.name + (p.was && p.name !== p.was ? ` <span class="was">← ${p.was}</span>` : '');
+  const vis = p.models.filter(m => !m.hidden).length;
+  $('pCount').textContent = `모델 ${vis}개` + (p.models.length > vis ? ` · 숨김 ${p.models.length - vis}` : '');
+  const docCount = m => DOCS.filter(d => inFolder(d, p.was || p.name, m.was || m.name)).length;
+  const R = !!REORDER;
+  const list = R ? REORDER : p.models;
+  document.querySelector('.mtable').classList.toggle('reorder', R);
+  $('orderBtn').textContent = R ? '순서 저장' : '순서 편집'; $('orderBtn').classList.toggle('primary', R); $('pRename').classList.toggle('hide', R);
+  $('pDesc').textContent = R ? '줄을 끌어서 순서를 바꾼 뒤 "순서 저장"을 누르세요. (Esc: 취소) 이 순서대로 Lovable 선택창에 나옵니다.'
+                              : '여기서 저장한 목록이 Lovable 챗봇의 제품군·모델 선택창과 문서 폴더에 그대로 쓰입니다. 표의 순서대로 Lovable에 나옵니다.';
+  $('mrows').innerHTML = list.map((m, j) => `<tr class="${m.hidden ? 'hidden-row' : ''} ${!R && m.name !== m.was ? 'changed-row' : ''}" data-j="${j}" ${R ? 'draggable="true"' : ''}>
+      <td class="num">${R ? '<span class="handle">⋮⋮</span>' : j + 1}</td>
+      <td><span class="mn">${m.name}</span>${m.was && m.name !== m.was ? ` <span class="was">← ${m.was}</span>` : ''}${!m.was ? ' <span class="was">새 모델</span>' : ''}</td>
+      <td>${m.hidden ? '<span class="chip c-gray">숨김</span>' : '<span class="chip c-green">보임</span>'}</td>
+      <td class="num">${m.was ? docCount(m) + '개' : '-'}</td>
+      <td style="text-align:right" class="act-col"><span style="display:inline-flex;gap:6px"><button class="btn" data-act="edit">이름 수정</button>
+        <button class="btn" data-act="hide">${m.hidden ? '보이기' : '숨기기'}</button></span></td></tr>`).join('')
+    || '<tr><td colspan="5" class="empty">아직 모델이 없어요. 아래에서 추가해 주세요.</td></tr>';
+  const d = dirty();
+  $('savebar').classList.toggle('show', d);
+  $('saveText').textContent = d ? '저장하지 않은 변경 사항이 있어요' : '';
+}
+$('ptree').addEventListener('click', e => {
+  const n = e.target.closest('[data-pi]'); if (n) { PSEL = +n.dataset.pi; REORDER = null; renderProducts(); return; }
+  if (e.target.id === 'addProd') addProduct();
+});
+$('ptree').addEventListener('keydown', e => { if (e.target.id === 'newProd' && e.key === 'Enter') addProduct(); });
+function addProduct() {
+  const v = $('newProd').value.trim(); if (!v) return;
+  if (PEDIT.some(p => p.name.toLowerCase() === v.toLowerCase())) { banner('같은 이름의 제품군이 이미 있어요.', 'err'); return; }
+  PEDIT.push({name: v, was: '', models: []}); PSEL = PEDIT.length - 1; renderProducts(); $('newModel').focus();
+}
+$('pRename').onclick = () => {
+  const p = PEDIT[PSEL]; $('pTitle').innerHTML = `<input value="${p.name}" style="max-width:240px">`;
+  const inp = $('pTitle').querySelector('input'); inp.focus(); inp.select();
+  const done = () => { const v = inp.value.trim(); if (v) p.name = v; renderProducts(); };
+  inp.onkeydown = ev => { if (ev.key === 'Enter') done(); if (ev.key === 'Escape') renderProducts(); }; inp.onblur = done;
+};
+$('mrows').addEventListener('click', e => {
+  const act = e.target.dataset.act, tr = e.target.closest('tr'); if (!act || !tr) return;
+  const p = PEDIT[PSEL], j = +tr.dataset.j, m = p.models[j];
+  if (act === 'hide') { m.hidden = !m.hidden; renderProducts(); }
+  if (act === 'edit') {
+    const cell = tr.children[1]; cell.innerHTML = `<input value="${m.name}">`;
+    const inp = cell.querySelector('input'); inp.focus(); inp.select();
+    const done = () => { const v = inp.value.trim(); if (v && !dup(PSEL, v, j)) m.name = v; else if (v && v !== m.name) banner('같은 이름의 모델이 이미 있어요.', 'err'); renderProducts(); };
+    inp.onkeydown = ev => { if (ev.key === 'Enter') done(); if (ev.key === 'Escape') renderProducts(); }; inp.onblur = done;
+  }
+});
+// ── 순서 편집: '순서 편집' → 줄 끌기 → '순서 저장' ──
+let REORDER = null, DRAG = null;
+$('orderBtn').onclick = async () => {
+  if (!REORDER) { REORDER = PEDIT[PSEL].models.slice(); renderProducts(); return; }      // 순서 편집 시작
+  PEDIT[PSEL].models = REORDER; REORDER = null; renderProducts();                          // 순서 저장
+  await saveProducts('순서를 저장했어요. Lovable 선택창에도 이 순서로 나옵니다.');
+};
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && REORDER) { REORDER = null; renderProducts(); } });
+$('mrows').addEventListener('dragstart', e => { const tr = e.target.closest('tr'); if (!REORDER || !tr) return; DRAG = +tr.dataset.j; tr.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+$('mrows').addEventListener('dragover', e => { if (!REORDER) return; e.preventDefault(); const tr = e.target.closest('tr');
+  document.querySelectorAll('#mrows tr.over').forEach(x => x.classList.remove('over')); if (tr) tr.classList.add('over'); });
+$('mrows').addEventListener('drop', e => { if (!REORDER) return; e.preventDefault(); const tr = e.target.closest('tr'); if (!tr || DRAG === null) return;
+  const to = +tr.dataset.j, [item] = REORDER.splice(DRAG, 1); REORDER.splice(to, 0, item); DRAG = null; renderProducts(); });
+$('mrows').addEventListener('dragend', () => { DRAG = null; document.querySelectorAll('#mrows tr').forEach(x => x.classList.remove('dragging', 'over')); });
+
+const dup = (i, name, skip = -1) => PEDIT[i].models.some((m, j) => j !== skip && m.name.toLowerCase() === name.toLowerCase());
+function addModel() {
+  const v = $('newModel').value.trim(); if (!v) return;
+  if (dup(PSEL, v)) { banner('같은 이름의 모델이 이미 있어요.', 'err'); return; }
+  PEDIT[PSEL].models.push({name: v, was: '', hidden: false}); $('newModel').value = ''; renderProducts(); $('newModel').focus();
+}
+$('addModelBtn').onclick = addModel; $('newModel').onkeydown = e => { if (e.key === 'Enter') addModel(); };
+$('undoP').onclick = () => { PEDIT = null; renderProducts(); };
+async function saveProducts(okMsg) {
+  const body = {products: PEDIT.map(p => ({name: p.name, was: p.was, models: p.models.map(m => ({name: m.name, was: m.was, hidden: !!m.hidden}))}))};
+  try {
+    const j = await api('/admin/products', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    banner(DEMO ? (okMsg || '저장했어요.') + ' (미리보기)' : (okMsg || j.message || '저장했어요. Lovable 선택창에도 반영됩니다.'));
+    if (!DEMO) { PRODUCTS = {}; PEDIT = null; await refresh(); }
+    else { PRODUCTS_FULL = Object.fromEntries(PEDIT.map(p => [p.name, p.models.map(m => ({name: m.name, hidden: !!m.hidden}))])); PEDIT = null; }
+    renderProducts();
+  } catch (err) { if (err.message !== '401') banner(err.message, 'err'); }
+}
+$('saveP').onclick = () => saveProducts();
+
+// ── 문서 정보 수정 (다시 올리지 않고) ─────────
+let EDITING = null;
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-edit]'); if (!b) return;
+  const d = DOCS.find(x => x.manual_id === b.dataset.edit); EDITING = d.manual_id;
+  $('uploadCard').classList.remove('hide');
+  $('uploadCard').querySelector('h3').textContent = '문서 정보 수정';
+  $('drop').classList.add('hide'); $('fid').value = d.manual_id; $('fid').disabled = true; $('fname').value = d.manual_name;
+  $('fproduct').value = d.product; renderModelChips(modelsOf(d)); $('fregion').value = d.region; $('flang').value = d.language;
+  document.querySelectorAll('#role button').forEach(x => x.classList.toggle('on', x.dataset.v === d.min_role));
+  $('upBtn').textContent = '수정 저장'; $('uploadCard').scrollIntoView({behavior: 'smooth', block: 'start'});
+});
+function resetUploadCard() {
+  EDITING = null; $('uploadCard').querySelector('h3').textContent = '문서 올리기'; $('drop').classList.remove('hide');
+  $('fid').disabled = false; $('fid').value = ''; $('fname').value = ''; $('upBtn').textContent = '올리기';
+}
+
+// 문서 삭제: 한 번 누르면 '정말 삭제' 로 바뀌고, 3초 안에 다시 누르면 삭제
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-del]'); if (!b) return;
+  if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = '정말 삭제?'; setTimeout(() => { delete b.dataset.armed; b.textContent = '삭제'; }, 3000); return; }
+  try { await api('/admin/documents/' + b.dataset.del, {method: 'DELETE'}); banner(b.dataset.del + ' 삭제됨'); refresh(); } catch (err) { if (err.message !== '401') banner(err.message, 'err'); }
+});
+
+$('loginBtn').onclick = login; $('pw').onkeydown = e => { if (e.key === 'Enter') login(); };
+$('logout').onclick = () => logout();
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+  ['ai', 'docs', 'products'].forEach(k => $('tab-' + k).classList.toggle('hide', t.dataset.tab !== k));
+  if (t.dataset.tab === 'products') renderProducts();
+});
+document.querySelectorAll('#role button').forEach(b => b.onclick = () => document.querySelectorAll('#role button').forEach(x => x.classList.toggle('on', x === b)));
+$('drop').onclick = () => $('file').click();
+$('drop').ondragover = e => { e.preventDefault(); };
+$('drop').ondrop = e => { e.preventDefault(); $('file').files = e.dataTransfer.files; pick(); };
+$('file').onchange = pick;
+function pick() { const f = $('file').files[0]; $('drop').classList.toggle('has', !!f); $('dropName').textContent = f ? `${f.name} · ${(f.size / 1048576).toFixed(1)}MB` : '선택된 파일 없음'; }
+$('upBtn').onclick = async () => {
+  if (EDITING) {
+    const body = {manual_name: $('fname').value.trim(), product: $('fproduct').value, region: $('fregion').value, language: $('flang').value,
+      models: [...document.querySelectorAll('#fmodels .mchip.on')].map(b => b.dataset.m).join(';'), min_role: document.querySelector('#role .on').dataset.v};
+    try { const j = await api('/admin/documents/' + EDITING, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+      banner(j.message || '수정했어요.'); $('uploadCard').classList.add('hide'); resetUploadCard(); refresh(); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
+    return;
+  }
+  const f = $('file').files[0]; if (!f && !DEMO) { banner('PDF 파일을 먼저 선택해 주세요.', 'err'); return; }
+  const fd = new FormData(); if (f) fd.append('file', f);
+  if (!$('fid').value.trim() || !$('fname').value.trim()) { banner('문서 ID와 문서 이름을 입력해 주세요.', 'err'); return; }
+  [['manual_id', 'fid'], ['manual_name', 'fname'], ['product', 'fproduct'], ['region', 'fregion'], ['language', 'flang']].forEach(([k, id]) => fd.append(k, $(id).value.trim()));
+  fd.append('models', [...document.querySelectorAll('#fmodels .mchip.on')].map(b => b.dataset.m).join(';'));
+  fd.append('min_role', document.querySelector('#role .on').dataset.v);
+  $('upBtn').disabled = true; $('upBtn').textContent = '올리는 중...';
+  try { const j = await api('/admin/documents', {method: 'POST', body: fd}); banner(j.message); refresh(); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
+  $('upBtn').disabled = false; $('upBtn').textContent = '올리기';
+};
+$('trainBtn').onclick = async () => { try { const j = await api('/admin/train-router', {method: 'POST'}); banner(j.message); refresh(); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); } };
+$('rebuildBtn').onclick = async () => { try { const j = await api('/admin/rebuild-images', {method: 'POST'}); banner(j.message); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); } };
+
+if (DEMO || token) { if (DEMO) $('pw').value = 'demo'; login(); }
+</script>
+</body>
+</html>

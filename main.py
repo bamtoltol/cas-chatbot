@@ -114,8 +114,11 @@ def warm_image_ai():
         import router_model
         import text_ai
         text_ai.warmup()                           # 문장 의미 AI (e5)
-        if router_model.load() is None:            # 이관 AI가 아직 없으면 처음 한 번 자동 학습
-            from admin import train_router
+        import json
+        rp = router_model.report_path()
+        trained_n = json.loads(rp.read_text(encoding="utf-8")).get("n_train") if rp.exists() else None
+        if router_model.load() is None or trained_n != len(router_model.load_rows()):
+            from admin import train_router       # 이관 AI가 없거나 학습 데이터가 바뀌었으면 자동 학습
             train_router()
     threading.Thread(target=run, daemon=True).start()
 
