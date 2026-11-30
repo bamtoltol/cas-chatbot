@@ -17,6 +17,7 @@ from fastapi.responses import HTMLResponse
 from pathlib import Path
 from pydantic import BaseModel
 
+import lists
 import storage
 
 router = APIRouter()
@@ -90,6 +91,7 @@ def _update_image_vectors(manual_id, remove_only=False):
 def _build(manual_id):
     from figures import build_figures
     from step2_build_index import embed_texts, extract_pages
+    from protocol import enrich_pages
     with _build_lock:
         try:
             idx = storage.PRIVATE_DIR / "index"
@@ -101,6 +103,9 @@ def _build(manual_id):
 
             STATUS[manual_id] = "글 추출 중"
             pages = extract_pages(storage.pdf_path(manual_id))
+            if lists.doc_mode(storage.doc_type(manual_id)) == "protocol":   # 타입 번호·시리얼 설정·설정 방법 머리말
+                STATUS[manual_id] = "프로토콜 타입·시리얼 설정 읽는 중"
+                pages = enrich_pages(pages, storage.pdf_path(manual_id))
             (idx / f"{manual_id}.json").write_text(json.dumps(pages, ensure_ascii=False, indent=1), encoding="utf-8")
             STATUS[manual_id] = f"글 검색용 변환 중 ({len(pages)}쪽)"
             try:
@@ -111,7 +116,10 @@ def _build(manual_id):
             STATUS[manual_id] = "그림 위치 찾는 중"
             build_figures(manual_id)
             _clear_caches(manual_id)
-            _update_image_vectors(manual_id)
+            if lists.doc_mode(storage.doc_type(manual_id)) != "protocol":   # 프로토콜 도식은 사진 비교 대상 아님
+                _update_image_vectors(manual_id)
+            else:
+                _update_image_vectors(manual_id, remove_only=True)
             _clear_caches(manual_id)
             STATUS[manual_id] = f"완료 ({now_kst()})"
         except Exception as e:
@@ -122,13 +130,17 @@ def _build(manual_id):
 @router.post("/admin/documents")
 async def upload(file: UploadFile = File(...), manual_id: str = Form(...), manual_name: str = Form(...),
                  product: str = Form("Label Scale"), region: str = Form("ALL"), models: str = Form(""),
-                 language: str = Form("ko"), min_role: str = Form("partner"),
+                 language: str = Form("ko"), min_role: str = Form("partner"), doc_type: str = Form(""),
                  x_admin_token: str | None = Header(default=None)):
     _check(x_admin_token)
     if not re.fullmatch(r"[A-Za-z0-9_\-]{3,40}", manual_id):
         raise HTTPException(400, "문서 ID는 영문·숫자·_- 3~40자")
     if any(r["manual_id"] == manual_id for r in storage.catalog_rows() if not r["_private"]):
         raise HTTPException(400, "공개 문서와 같은 ID입니다.")
+    from protocol import guess_doc_type
+    doc_type = doc_type or guess_doc_type(file.filename or "", manual_id, manual_name)
+    if doc_type not in {t["id"] for t in lists.load()["doc_types"]}:
+        raise HTTPException(400, "문서 유형 값이 올바르지 않습니다.")
     data = await file.read()
     if not data.startswith(b"%PDF"):
         raise HTTPException(400, "PDF 파일만 올릴 수 있습니다.")
@@ -137,7 +149,7 @@ async def upload(file: UploadFile = File(...), manual_id: str = Form(...), manua
     (storage.PRIVATE_DIR / pdf_rel).write_bytes(data)
     rows = [r for r in _private_rows() if r["manual_id"] != manual_id]
     rows.append(dict(manual_id=manual_id, product=product, region=region, models=models, language=language,
-                     manual_name=manual_name, pdf_path=pdf_rel, min_role=min_role))
+                     manual_name=manual_name, pdf_path=pdf_rel, min_role=min_role, doc_type=doc_type))
     _write_catalog(rows)
     STATUS[manual_id] = "대기 중"
     threading.Thread(target=_build, args=(manual_id,), daemon=True).start()
@@ -152,6 +164,7 @@ def list_docs(x_admin_token: str | None = Header(default=None)):
     for r in storage.catalog_rows():
         built = (storage.index_dir(r["manual_id"]) / f"{r['manual_id']}.json").exists()
         out.append({k: r.get(k, "") for k in ("manual_id", "manual_name", "product", "models", "region", "language", "min_role")}
+                   | {"doc_type": r.get("doc_type") or "user"}
                    | {"private": r["_private"], "status": STATUS.get(r["manual_id"], "완료" if built else "변환 안 됨")})
     return out
 
@@ -271,6 +284,44 @@ def save_products(body: ProductsBody, x_admin_token: str | None = Header(default
     return r
 
 
+# ── 목록 설정: 문서 유형 · 지역 · 언어 ─────────
+def _list_usage():
+    """항목별 문서 수 (공개 + 내부). 지역 칸은 'KR;JP' 처럼 여러 개일 수 있음"""
+    used = {"doc_types": {}, "regions": {}, "languages": {}}
+    for r in storage.catalog_rows():
+        t = r.get("doc_type") or "user"
+        used["doc_types"][t] = used["doc_types"].get(t, 0) + 1
+        for g in (r.get("region") or "").split(";"):
+            if g.strip() and g.strip() != "ALL":
+                used["regions"][g.strip()] = used["regions"].get(g.strip(), 0) + 1
+        lang = (r.get("language") or "").strip()
+        if lang:
+            used["languages"][lang] = used["languages"].get(lang, 0) + 1
+    return used
+
+
+@router.get("/admin/lists")
+def admin_lists(x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    return lists.load() | {"usage": _list_usage()}
+
+
+class ListsBody(BaseModel):
+    doc_types: list[dict]
+    regions: list[dict]
+    languages: list[dict]
+
+
+@router.post("/admin/lists")
+def save_lists(body: ListsBody, x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    try:
+        r = lists.save(body.model_dump(), _list_usage())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return r | {"usage": _list_usage(), "message": "목록을 저장했어요. 문서 올리기 선택지에 바로 반영됩니다."}
+
+
 # ── 문서 정보 수정 (PDF 다시 올리지 않고) ────────
 class DocPatch(BaseModel):
     manual_name: str | None = None
@@ -279,6 +330,7 @@ class DocPatch(BaseModel):
     region: str | None = None
     language: str | None = None
     min_role: str | None = None
+    doc_type: str | None = None
 
 
 @router.patch("/admin/documents/{manual_id}")
@@ -288,10 +340,17 @@ def patch_doc(manual_id: str, body: DocPatch, x_admin_token: str | None = Header
     row = next((r for r in rows if r["manual_id"] == manual_id), None)
     if not row:
         raise HTTPException(404, "내부 문서만 수정할 수 있습니다.")
+    old_type = row.get("doc_type") or "user"
     for k, v in body.model_dump(exclude_none=True).items():
         row[k] = v.strip() if isinstance(v, str) else v
     if row.get("min_role") not in ("user", "partner", "rnd"):
         raise HTTPException(400, "공개 범위 값이 올바르지 않습니다.")
+    if (row.get("doc_type") or "user") not in {t["id"] for t in lists.load()["doc_types"]}:
+        raise HTTPException(400, "문서 유형 값이 올바르지 않습니다.")
     _write_catalog(rows)
     _clear_caches(manual_id)
+    if lists.doc_mode(row.get("doc_type")) != lists.doc_mode(old_type):   # 답변 방식이 바뀌면 다시 변환
+        STATUS[manual_id] = "대기 중 (문서 유형 변경)"
+        threading.Thread(target=_build, args=(manual_id,), daemon=True).start()
+        return {"ok": True, "message": f"{row['manual_name']} 정보를 수정했어요. 문서 유형이 바뀌어 다시 변환합니다(몇 분)."}
     return {"ok": True, "message": f"{row['manual_name']} 정보를 수정했어요."}

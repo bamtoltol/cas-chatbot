@@ -41,7 +41,9 @@ FIG_MARK = re.compile(r"\{\{그림:(\d+-\d+)\}\}")  # 답변 속 그림 표시 �
 # ① 매뉴얼 선택 (Python 규칙)
 # ─────────────────────────────────────────────
 def country_to_region(country: str) -> str:
-    return "KR" if (country or "").strip().lower() in KOREA_NAMES else "UN"
+    """국가 → 지역 id (관리 페이지 '목록 설정'의 지역별 포함 국가 기준, 없으면 해외)"""
+    import lists
+    return lists.country_region(country)
 
 
 def select_manual(product: str, country: str, model: str = ""):
@@ -54,7 +56,7 @@ def select_manual(product: str, country: str, model: str = ""):
     common = None
     if True:
         for row in storage.catalog_rows():
-            if row["product"].lower() != (product or "").lower() or row["region"] != region:
+            if row["product"].lower() != (product or "").lower() or not __import__("lists").doc_in_region(row["region"], region):
                 continue
             models = [m.strip().upper() for m in row["models"].split(";") if m.strip()]
             if not models:
@@ -83,6 +85,7 @@ def select_manuals(product: str, country: str, model: str = "", role: str = "use
     """권한으로 볼 수 있는 문서 중 제품군·모델·지역이 맞는 문서 목록 (catalog 순서 유지)
     - product 칸이 * 이면 모든 제품군, region 칸이 ALL 이면 모든 지역, models 칸이 비면 모든 모델"""
     import products as P                          # 이름이 바뀐 제품군·모델도 현재 이름으로 맞춰 비교
+    import lists
     level = ROLE_LEVEL[normalize_role(role)]
     region = country_to_region(country)
     prod_now = P.current_product(product).lower()
@@ -94,7 +97,7 @@ def select_manuals(product: str, country: str, model: str = "", role: str = "use
                 continue
             if row["product"] not in ("*", "") and P.current_product(row["product"]).lower() != prod_now:
                 continue
-            if row["region"] not in ("ALL", "") and row["region"] != region:
+            if not lists.doc_in_region(row["region"], region):
                 continue
             models = [P.current_model(row["product"], m).upper() for m in row["models"].split(";") if m.strip()]
             if models and model_key not in models:
@@ -293,7 +296,8 @@ class GeminiAnswer(BaseModel):
 SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
 규칙:
 1. 반드시 [문서 발췌] 안의 내용만 근거로 답한다. 발췌에 없는 메뉴코드, 수치, 절차를 지어내지 않는다.
-2. 답변은 한국어로, 사용자가 바로 따라 할 수 있게 번호 단계로 짧게 쓴다. 메뉴코드(예: MENU 1732)는 그대로 표기한다.
+2. 답변은 사용자가 질문한 언어로 쓴다(한국어 질문 → 한국어, 영어 질문 → 영어). 문서가 다른 언어여도 질문 언어로 옮겨 설명한다.
+   사용자가 바로 따라 할 수 있게 번호 단계로 짧게 쓴다. 메뉴코드(예: MENU 1732)는 그대로 표기한다.
    - 첫 줄은 한 문장 요약, 그다음 "1. ", "2. " 단계는 반드시 각각 새 줄(\n)에서 시작한다.
    - 그림 표시 {{그림:ID}} 는 문장 안에 넣지 말고 반드시 단독 한 줄로 쓴다.
 3. 발췌에서 해결 방법을 찾지 못하면 found=false, escalate=true 로 하고 "매뉴얼에서 확인되지 않아 기술문의 접수가 필요합니다"라고 안내한다.
@@ -308,7 +312,15 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
      절차를 안내하지 말고 "기술자 점검이 필요합니다"라고 한 뒤 escalate=true 로 한다.
    - Partner / R&D: 트러블슈팅 가이드 발췌가 있으면 그 점검 순서를 우선 안내한다.
 10. [첨부 사진 분석]이 있으면 첫 줄에서 "올려주신 사진은 ○○로 보입니다"처럼 언급하고, 읽은 글자(에러코드)를 근거로 답한다.
-    '같은 장면' 페이지가 있으면 그 페이지 내용을 우선 사용한다. 영문 발췌도 한국어로 설명한다.
+    '같은 장면' 페이지가 있으면 그 페이지 내용을 우선 사용한다.
+11. 발췌 머리에 [프로토콜 문서]가 있으면 아래 순서의 소제목으로 답한다. 발췌에 있는 값만 쓰고, 없는 항목은 "문서에 없음"으로 적는다.
+    **① 저울 설정 방법**: [저울 설정 방법] 쪽의 키 조작 순서를 질문한 Type 번호로 바꿔 단계별로 쓴다
+      (USB 포트는 "typ xx", RS232 포트는 "r Ecr" 처럼 포트별 표시가 다르면 둘 다 안내).
+    **② ECR Type**: 타입 번호와 쪽 제목(예: Type#6(Default)). 같은 번호의 쪽이 여럿이면 각각의 용도를 한 줄씩.
+    **③ 시리얼 설정(RS-232c)**: [시리얼 설정] 줄의 Data bit / Parity / Stop bit / Baudrate 를 그대로.
+    **④ 데이터 형식**: 요청·응답 순서(ENQ, ACK 등)와 데이터 구성(Prefix, Weight, Subfix, BCC 등)을 짧게.
+    마지막 줄에 근거 쪽의 그림(쪽 전체 도식) {{그림:ID}} 를 단독 줄로 넣는다.
+12. [그림 목록]에 "쪽 전체 그림(슬라이드)"이 있는 발췌로 답할 때는, 근거로 쓴 슬라이드 내용을 정리한 뒤 그 슬라이드 그림 {{그림:ID}} 를 단독 줄로 넣는다.
 """
 
 
@@ -319,12 +331,16 @@ def generate_answer(question: str, ctx: dict, hits: list):
         items = load_figures(h["manual_id"]).get(str(h["page"]), [])
         if not items:
             return "[그림 목록] 없음"
+        if items[0].get("full"):
+            kind = "프로토콜 도식" if h.get("doc_type") == "protocol" else "슬라이드"
+            return f"[그림 목록]\n- {h['gpage']}-1: 쪽 전체 그림({kind})"
         return "[그림 목록]\n" + "\n".join(
             f"- {h['gpage']}-{f['id'].split('-')[1]}: 위에서 {i}번째 그림 / 주변 설명: {f['context'] or '(없음)'}"
             for i, f in enumerate(items, 1))
 
     excerpts = "\n\n".join(
-        f"--- [{h['manual_name']} / 문서 페이지 {h['gpage']} / 매뉴얼 표기 {h['printed_page']}쪽] ---\n"
+        f"--- [{h['manual_name']}{' / 프로토콜 문서' if h.get('doc_type') == 'protocol' else ''}"
+        f" / 문서 페이지 {h['gpage']} / 매뉴얼 표기 {h['printed_page']}쪽] ---\n"
         f"{h['text'][:3500]}\n{fig_list(h)}"
         for h in hits
     )
@@ -402,13 +418,19 @@ def attach_step_figures(answer_text: str, used: list, candidates: list):
 # ─────────────────────────────────────────────
 # ④ 전체 처리
 # ─────────────────────────────────────────────
+def _mode(m: dict) -> str:
+    """문서 행 → 답변 방식(manual / protocol). 검색 결과의 doc_type 칸에는 이 '방식'을 넣음"""
+    import lists
+    return lists.doc_mode(m.get("doc_type"))
+
+
 def search_manuals(manuals: list, query: str, top_k: int = TOP_K):
     """권한으로 허용된 여러 문서를 각각 검색한 뒤 점수순으로 합침 (문서마다 페이지 번호 구간을 달리 함)"""
     hits = []
     for m in manuals:
         for h in search(m["manual_id"], query, top_k=top_k):
             hits.append(dict(h, manual_id=m["manual_id"], manual_name=m["manual_name"],
-                             gpage=m["_offset"] + h["page"]))
+                             doc_type=_mode(m), gpage=m["_offset"] + h["page"]))
     hits.sort(key=lambda h: -h["score"])
     return hits[:top_k]
 
@@ -444,6 +466,45 @@ def photo_note(photos: list) -> str:
         scene = f" / 문서 페이지 {same[0]['gpage']}의 그림과 같은 장면(유사도 {same[0]['score']})" if same else ""
         lines.append(f"사진{i}: {p['name']}(확률 {p['conf']}) / 읽은 글자: {p['text'] or '없음'}{scene}")
     return "\n".join(lines)
+
+
+def add_protocol_pages(hits: list, manuals: list, question: str) -> list:
+    """프로토콜 문서: 질문의 타입 번호 쪽을 맨 앞에 넣고, 프로토콜 쪽이 있으면 '저울 설정 방법' 쪽도 함께 넣음"""
+    from protocol import question_types
+    qtypes = question_types(question)
+    seen = {h["gpage"] for h in hits}
+    front, back = [], []
+    for m in manuals:
+        if _mode(m) != "protocol":
+            continue
+        pages, _ = load_index(m["manual_id"])
+        meta = dict(manual_id=m["manual_id"], manual_name=m["manual_name"], doc_type="protocol")
+        if qtypes:
+            cand = [p for p in pages if set(p.get("ecr_types") or []) & qtypes]
+            if len(cand) > 2:          # 같은 번호 쪽이 여럿(Type#12 등) → 질문과 가까운 순 (번호당 최대 2쪽)
+                scored = {p["page"]: p["score"] for p in search(m["manual_id"], question, top_k=len(pages))}
+                cand.sort(key=lambda p: -scored.get(p["page"], 0))
+                per, keep = {}, []
+                for p in cand:
+                    k = tuple(p.get("ecr_types") or [])
+                    if per.get(k, 0) < 2:
+                        keep.append(p)
+                        per[k] = per.get(k, 0) + 1
+                cand = keep
+            for p in cand[:4]:
+                front.append(dict(p, score=9.0, gpage=m["_offset"] + p["page"], **meta))
+        seen |= {h["gpage"] for h in front}
+        if any(h["manual_id"] == m["manual_id"] for h in hits + front):
+            for p in pages:
+                g = m["_offset"] + p["page"]
+                if p.get("setting") and g not in seen:
+                    back.append(dict(p, score=0.0, gpage=g, **meta))
+                    seen.add(g)
+    if front:   # 같은 프로토콜 문서의 '다른 번호' 쪽·중복은 빼고, 넣은 만큼 하위 결과를 덜어냄
+        fg = {h["gpage"] for h in front}
+        hits = [h for h in hits if h["gpage"] not in fg and (h.get("doc_type") != "protocol" or not h.get("ecr_types"))]
+        hits = hits[:max(2, TOP_K - len(front))]
+    return front + hits + back
 
 
 def answer(question: str, product: str, model: str = "", country: str = "",
@@ -486,9 +547,11 @@ def answer(question: str, product: str, model: str = "", country: str = "",
             if mt["same_scene"] and mt["gpage"] not in seen:
                 page = load_index(mt["manual_id"])[0][mt["page"] - 1]
                 hits.insert(0, dict(page, score=mt["score"], manual_id=mt["manual_id"],
-                                    manual_name=mid_info[mt["manual_id"]]["manual_name"], gpage=mt["gpage"]))
+                                    manual_name=mid_info[mt["manual_id"]]["manual_name"],
+                                    doc_type=_mode(mid_info[mt["manual_id"]]), gpage=mt["gpage"]))
                 seen.add(mt["gpage"])
     hits = hits[:TOP_K + 2]
+    hits = add_protocol_pages(hits, manuals, question)
     ctx["photos"] = photo_note(photos)
     result, used_model = generate_answer(question, ctx, hits)
 
@@ -501,7 +564,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         for f in load_figures(h["manual_id"]).get(str(h["page"]), []):
             gid = f"{h['gpage']}-{f['id'].split('-')[1]}"
             fig_map[gid] = {"id": gid, "page": h["gpage"], "manual_id": h["manual_id"],
-                            "local_id": f["id"], "context": f["context"]}
+                            "local_id": f["id"], "context": f["context"], "full": bool(f.get("full"))}
 
     figures_used = []
     for fid in FIG_MARK.findall(answer_text):
@@ -513,7 +576,14 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     used_pages = set(result.used_pages) or {h["gpage"] for h in hits}
     if result.found:   # 단계에 그림이 빠졌으면 근거 페이지 그림 중 맞는 것을 자동 삽입
         answer_text, figures_used = attach_step_figures(
-            answer_text, figures_used, [v for v in fig_map.values() if v["page"] in used_pages])
+            answer_text, figures_used, [v for v in fig_map.values() if v["page"] in used_pages and not v["full"]])
+        # 프로토콜·슬라이드: 근거 쪽 전체 그림이 빠졌으면 끝에 붙임 (설정 방법 쪽 제외, 최대 2장)
+        setting = {h["gpage"] for h in hits if h.get("setting")}
+        for v in fig_map.values():
+            if (v["full"] and v["page"] in used_pages and v["page"] not in setting and v["id"] not in figures_used
+                    and sum(fig_map[f]["full"] for f in figures_used) < 2):
+                answer_text += "\n{{그림:%s}}" % v["id"]
+                figures_used.append(v["id"])
 
     answer_text = re.sub(r"\n[ \t]*\n[ \t]*\n+", "\n\n", answer_text).strip()
     board_user = role == "user" and any(p["type"] == "board" for p in photos)

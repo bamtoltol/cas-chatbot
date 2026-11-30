@@ -26,6 +26,17 @@ button{font:inherit;cursor:pointer}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:20px}
 .tab{background:none;border:0;padding:10px 16px;font-size:14px;font-weight:500;color:var(--sub);border-bottom:2px solid transparent;margin-bottom:-1px}
 .tab.on{color:var(--blue);border-bottom-color:var(--blue)}
+.lgrid{display:grid;grid-template-columns:1fr;gap:16px}.lgrid .card{margin-top:0}
+.lt td{vertical-align:middle}.lt .nm input{width:100%;padding:6px 8px;font-size:13.5px}.lt select{font-size:12.5px;padding:5px 8px;width:100%}
+.ctag{display:inline-flex;align-items:center;gap:4px;background:#eef2f7;border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;font-size:12px}
+.ctag i{font-style:normal;color:var(--muted);cursor:pointer;padding:0 2px}.ctag i:hover{color:var(--red,#c0392b)}
+.lock{font-size:11.5px;color:var(--muted)}.newrow{background:#f4f8ff}
+.tgl{display:inline-flex;width:34px;height:19px;border-radius:10px;background:var(--blue);position:relative;border:0;padding:0;cursor:pointer}
+.tgl:after{content:'';position:absolute;right:2px;top:2px;width:15px;height:15px;border-radius:50%;background:#fff}
+.tgl.off{background:#cfd5dd}.tgl.off:after{right:auto;left:2px}
+.cadd{display:inline-flex;gap:4px;align-items:center}.cadd input{width:170px;padding:3px 7px;font-size:12.5px}
+.lt.reorder tr[draggable]{cursor:grab}.lt.reorder tr.dragging{opacity:.4}.lt.reorder tr.over td{border-top:2px solid var(--blue)}
+.lt.reorder input,.lt.reorder select,.lt.reorder .tgl,.lt.reorder .ctag i,.lt.reorder .btn{pointer-events:none;opacity:.6}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .card{background:#fff;border:1px solid var(--line);border-radius:12px;padding:20px}
 .card h3{margin:0 0 2px;font-size:15px;font-weight:600}.card .desc{color:var(--muted);font-size:12.5px;margin:0 0 14px}
@@ -123,6 +134,7 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
     <button class="tab on" data-tab="ai">AI 모델</button>
     <button class="tab" data-tab="docs">내부 문서</button>
     <button class="tab" data-tab="products">제품·모델</button>
+    <button class="tab" data-tab="lists">목록 설정</button>
   </div>
 
   <section id="tab-ai">
@@ -168,8 +180,10 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
             <div><label>문서 ID (영문)</label><input id="fid" placeholder="예: CL5200N_TS_EN"></div>
             <div><label>문서 이름</label><input id="fname" placeholder="예: CL5200N 트러블슈팅 가이드(영문)"></div>
             <div><label>제품군</label><select id="fproduct"></select></div>
-            <div><label>지역 · 언어</label><div style="display:flex;gap:8px"><select id="fregion"><option value="ALL">전체 지역</option><option value="KR">국내(KR)</option><option value="UN">해외(UN)</option></select>
-              <select id="flang"><option value="ko">한국어</option><option value="en">영어</option></select></div></div>
+            <div><label>문서 언어</label><select id="flang"><option value="ko">한국어</option><option value="en">영어</option></select></div>
+            <div class="full"><label>지역 <span style="font-weight:400;color:var(--muted)">(아무것도 안 고르면 전체 지역 · 여러 개 선택 가능)</span></label><div class="mchips" id="fregions"></div></div>
+            <div class="full"><label>문서 유형 <span style="font-weight:400;color:var(--muted)">(파일명에 ECR·Protocol 이 있으면 프로토콜 문서로 자동 선택 · 가로형(PPT) PDF는 답변에 슬라이드 전체를 보여줌)</span></label>
+              <div class="seg" id="dtype"><button data-v="user" class="on">사용자 매뉴얼</button></div></div>
             <div class="full"><label>적용 모델 <span style="font-weight:400;color:var(--muted)">(아무것도 안 고르면 제품군 전체 모델)</span></label><div class="mchips" id="fmodels"></div></div>
             <div class="full"><label>공개 범위 (이 권한 이상만 답변에 사용)</label>
               <div class="seg" id="role"><button data-v="user">전체 (User 포함)</button><button data-v="partner" class="on">Partner 이상</button><button data-v="rnd">R&amp;D만</button></div></div>
@@ -205,6 +219,33 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
     <div class="savebar" id="savebar"><span id="saveText">변경 사항 있음</span>
       <span style="display:flex;gap:8px"><button class="btn" id="undoP">되돌리기</button><button class="btn primary" id="saveP">저장 (Lovable에도 반영)</button></span></div>
   </section>
+
+  <section id="tab-lists" class="hide">
+    <div class="lgrid">
+      <div class="card">
+        <div class="head" style="margin-bottom:6px"><div><h3>문서 유형</h3><p class="desc">문서를 올릴 때 고르는 유형입니다. <b>답변 방식</b>에 따라 챗봇이 답하는 형식과 같이 보여주는 그림이 달라집니다.</p></div>
+          <button class="btn" data-order="doc_types">순서 편집</button></div>
+        <table class="mtable lt" data-k="doc_types"><thead><tr><th style="width:44px">#</th><th>이름</th><th style="width:330px">답변 방식</th><th style="width:70px">문서</th><th style="width:90px">선택지 표시</th><th style="width:76px"></th></tr></thead><tbody id="lt-doc_types"></tbody></table>
+        <div class="addrow"><input id="add-doc_types" placeholder="새 문서 유형 이름 입력 후 Enter"><button class="btn" data-add="doc_types">+ 유형 추가</button></div>
+        <p class="desc" style="margin-top:8px">· 가로형(PPT) PDF는 유형과 상관없이 슬라이드 전체 그림을 보여줍니다. · 문서가 있는 유형은 삭제 대신 숨기기만 됩니다. · 답변 방식을 바꾸면 그 유형의 문서는 수정 화면에서 다시 저장해야 새 방식으로 변환됩니다.</p>
+      </div>
+      <div class="card">
+        <div class="head" style="margin-bottom:6px"><div><h3>지역</h3><p class="desc">Lovable에서 고른 <b>국가</b>가 어느 지역에 속하는지 정합니다. 문서를 올릴 때 지역을 고르면(여러 개 가능) 그 지역 국가의 문의에만 쓰이고, 아무것도 안 고르면 전체 지역입니다.</p></div>
+          <button class="btn" data-order="regions">순서 편집</button></div>
+        <table class="mtable lt" data-k="regions"><thead><tr><th style="width:44px">#</th><th style="width:190px">이름</th><th>포함 국가</th><th style="width:70px">문서</th><th style="width:76px"></th></tr></thead><tbody id="lt-regions"></tbody></table>
+        <div class="addrow"><input id="add-regions" placeholder="새 지역 이름 (예: 일본(JP))"><button class="btn" data-add="regions">+ 지역 추가</button></div>
+        <datalist id="countryList"></datalist>
+      </div>
+      <div class="card">
+        <div class="head" style="margin-bottom:6px"><div><h3>언어</h3><p class="desc">문서가 어떤 언어로 쓰였는지 표시하는 목록입니다. (답변은 항상 <b>질문한 언어</b>로 나옵니다)</p></div>
+          <button class="btn" data-order="languages">순서 편집</button></div>
+        <table class="mtable lt" data-k="languages"><thead><tr><th style="width:44px">#</th><th>이름</th><th style="width:130px">코드</th><th style="width:70px">문서</th><th style="width:76px"></th></tr></thead><tbody id="lt-languages"></tbody></table>
+        <div class="addrow"><input id="add-languages" placeholder="새 언어 이름 (예: 일본어)"><button class="btn" data-add="languages">+ 언어 추가</button></div>
+      </div>
+    </div>
+    <div class="savebar" id="lsavebar"><span id="lsaveText">변경 사항 있음</span>
+      <span style="display:flex;gap:8px"><button class="btn" id="lundo">되돌리기</button><button class="btn primary" id="lsave">저장</button></span></div>
+  </section>
 </div>
 
 <script>
@@ -216,11 +257,17 @@ const DEMO_DATA = {
       ['상품 새로 넣고 싶은데 어케해요','에러·고장',0,'N',0,1],['단가를 수정하려면 어떻게 하나요','사용법',1,'N',0,1],['견적 좀 보내주실 수 있나요','기타',1,'Y',1,1],
       ['로드셀 갈아야 될 것 같아요','A/S·부품',1,'Y',1,1],['무게가 자꾸 튀어요','에러·고장',1,'Y',1,0],['손님 줄 서있는데 계산이 안돼요 빨리요','에러·고장',1,'Y',1,1],['와이파이 붙이는 법','기타',1,'N',0,1]]
       .map(r=>({text:r[0],category:r[1],category_ok:!!r[2],escalate:r[3],p_escalate:r[4],escalate_ok:!!r[5]}))}},
+  lists:{doc_types:[{id:'user',name:'사용자 매뉴얼',mode:'manual',hidden:false},{id:'service',name:'서비스 매뉴얼',mode:'manual',hidden:false},
+      {id:'function',name:'기능 매뉴얼',mode:'manual',hidden:false},{id:'protocol',name:'프로토콜 문서',mode:'protocol',hidden:false}],
+    regions:[{id:'KR',name:'국내(KR)',countries:['South Korea']},{id:'UN',name:'해외(UN)',countries:[],default:true}],
+    languages:[{id:'ko',name:'한국어'},{id:'en',name:'영어'}],
+    usage:{doc_types:{user:1,service:1,protocol:1},regions:{KR:1},languages:{ko:1,en:2}}},
   status:{figure_vectors:517, photo_types_ready:true, image_index:'자동'},
   products:{"Label Scale":["CL5000","CL5000J","CL3000","CL5200","CL5500","CL5500N","CL5200N","CL7200","CL7200-S/S2","CN1"],
     "Simple Weight Scale":["SW-II","SW-1S","ER PLUS","EB","AD","DB","ER-JR","PB","PDN","PR-II"]},
   docs:[{manual_id:'CL5200N_KOR',manual_name:'CL5000/5200/5500 국문 사용자매뉴얼',product:'Label Scale',models:'CL5000;CL5200;CL5200N;CL5500',region:'KR',language:'ko',min_role:'user',private:false,status:'완료'},
-        {manual_id:'CL5200N_TS_EN',manual_name:'CL5200N 트러블슈팅 가이드(영문)',product:'Label Scale',models:'CL5200N',region:'ALL',language:'en',min_role:'partner',private:true,status:'완료'}]
+        {manual_id:'CL5200N_TS_EN',manual_name:'CL5200N 트러블슈팅 가이드(영문)',product:'Label Scale',models:'CL5200N',region:'ALL',language:'en',min_role:'partner',private:true,status:'완료',doc_type:'service'},
+        {manual_id:'PDN_ECR_Protocol_manual_v14',manual_name:'PDN(ECR) Protocol manual_v14',product:'Simple Weight Scale',models:'PDN',region:'ALL',language:'en',min_role:'partner',private:true,status:'완료',doc_type:'protocol'}]
 };
 const $ = id => document.getElementById(id);
 let token = sessionStorage.getItem('admin_token') || '';
@@ -233,6 +280,7 @@ async function api(path, opt = {}) {
     if (path === '/admin/status') return DEMO_DATA.status;
     if (path === '/admin/documents' && !opt.method) return DEMO_DATA.docs;
     if (path === '/admin/products' && !opt.method) return DEMO_DATA.products;
+    if (path === '/admin/lists') return opt.method ? {...JSON.parse(opt.body), usage: DEMO_DATA.lists.usage, message: '저장했어요. (미리보기)'} : DEMO_DATA.lists;
     return {ok: true, message: '미리보기에서는 실행되지 않습니다'};
   }
   const r = await fetch(path, {...opt, headers: {...(opt.headers || {}), 'x-admin-token': token}});
@@ -274,6 +322,7 @@ async function refresh() {
       PRODUCTS = Object.fromEntries(Object.entries(PRODUCTS_FULL).map(([p, ms]) => [p, ms.filter(m => !(m && m.hidden)).map(m => typeof m === 'string' ? m : m.name)]));
       fillProducts(); renderModelChips([]);
     }
+    if (!LISTS) await loadLists();
     const [rt, st, docs] = await Promise.all([api('/admin/router-report'), api('/admin/status'), api('/admin/documents')]);
     renderRouter(rt); renderStatus(st); renderDocs(docs);
   } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
@@ -338,13 +387,15 @@ function renderTable() {
   const list = DOCS.filter(d => inFolder(d, SEL.product, SEL.model) && (!q || (d.manual_name + d.manual_id).toLowerCase().includes(q)));
   $('crumb').innerHTML = SEL.product ? `${SEL.product}${SEL.model ? `<span>›</span>${SEL.model}` : ''}` : '전체 문서';
   if (!list.length) { $('docs').innerHTML = `<tr><td colspan="7" class="empty">이 폴더에 등록된 문서가 없습니다.<br><button class="btn primary" style="margin-top:10px" onclick="openUpload()">+ 이 폴더에 문서 올리기</button></td></tr>`; return; }
-  const REG = {ALL: '전체', KR: '국내', UN: '해외'}, LANG = {ko: '한국어', en: '영어'};
+  const DT = labelMap('doc_types'), REGN = labelMap('regions'), LANG = labelMap('languages');
+  const REG = v => { const ids = (v || '').split(';').filter(x => x && x !== 'ALL'); return ids.length ? ids.map(i => REGN[i] || i).join(', ') : '전체 지역'; };
   $('docs').innerHTML = list.map(d => {
     const [c] = chip(d.status), ms = modelsOf(d);
     return `<tr><td><div class="doc-name">${d.manual_name}</div><div class="doc-id">${d.manual_id}</div></td>
-      <td><span class="chip ${d.private ? 'c-amber' : 'c-gray'}">${d.private ? '내부' : '공개'}</span></td>
+      <td style="white-space:nowrap"><span class="chip ${d.private ? 'c-amber' : 'c-gray'}">${d.private ? '내부' : '공개'}</span>
+        <div style="font-size:11.5px;color:var(--sub);margin-top:4px">${DT[d.doc_type || 'user'] || d.doc_type || '사용자 매뉴얼'}</div></td>
       <td>${ms.length ? ms.map(m => `<span class="tag">${m}</span>`).join('') : '<span class="tag">전체 모델</span>'}</td>
-      <td style="white-space:nowrap;color:var(--sub)">${REG[d.region] || d.region} · ${LANG[d.language] || d.language || '-'}</td>
+      <td style="white-space:nowrap;color:var(--sub)">${REG(d.region)} · ${LANG[d.language] || d.language || '-'}</td>
       <td><span class="chip c-blue">${ROLE[d.min_role] || d.min_role}</span></td><td><span class="chip ${c}">${d.status}</span></td>
       <td style="text-align:right">${d.private ? `<span style="display:inline-flex;gap:6px"><button class="btn" data-edit="${d.manual_id}">수정</button><button class="btn danger" data-del="${d.manual_id}">삭제</button></span>` : '<span style="font-size:11.5px;color:var(--muted)">GitHub 관리</span>'}</td></tr>`;
   }).join('');
@@ -488,13 +539,15 @@ document.addEventListener('click', e => {
   $('uploadCard').classList.remove('hide');
   $('uploadCard').querySelector('h3').textContent = '문서 정보 수정';
   $('drop').classList.add('hide'); $('fid').value = d.manual_id; $('fid').disabled = true; $('fname').value = d.manual_name;
-  $('fproduct').value = d.product; renderModelChips(modelsOf(d)); $('fregion').value = d.region; $('flang').value = d.language;
+  $('fproduct').value = d.product; renderModelChips(modelsOf(d)); setRegions(d.region); fillLangs(d.language); $('flang').value = d.language;
   document.querySelectorAll('#role button').forEach(x => x.classList.toggle('on', x.dataset.v === d.min_role));
+  fillDtypes(d.doc_type || 'user'); setDtype(d.doc_type || 'user'); DT_MANUAL = true;
   $('upBtn').textContent = '수정 저장'; $('uploadCard').scrollIntoView({behavior: 'smooth', block: 'start'});
 });
 function resetUploadCard() {
   EDITING = null; $('uploadCard').querySelector('h3').textContent = '문서 올리기'; $('drop').classList.remove('hide');
   $('fid').disabled = false; $('fid').value = ''; $('fname').value = ''; $('upBtn').textContent = '올리기';
+  fillDtypes(); fillLangs(); setRegions('ALL'); DT_MANUAL = false;
 }
 
 // 문서 삭제: 한 번 누르면 '정말 삭제' 로 바뀌고, 3초 안에 다시 누르면 삭제
@@ -508,7 +561,7 @@ $('loginBtn').onclick = login; $('pw').onkeydown = e => { if (e.key === 'Enter')
 $('logout').onclick = () => logout();
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
-  ['ai', 'docs', 'products'].forEach(k => $('tab-' + k).classList.toggle('hide', t.dataset.tab !== k));
+  ['ai', 'docs', 'products', 'lists'].forEach(k => $('tab-' + k).classList.toggle('hide', t.dataset.tab !== k));
   if (t.dataset.tab === 'products') renderProducts();
 });
 document.querySelectorAll('#role button').forEach(b => b.onclick = () => document.querySelectorAll('#role button').forEach(x => x.classList.toggle('on', x === b)));
@@ -516,6 +569,157 @@ $('drop').onclick = () => $('file').click();
 $('drop').ondragover = e => { e.preventDefault(); };
 $('drop').ondrop = e => { e.preventDefault(); $('file').files = e.dataTransfer.files; pick(); };
 $('file').onchange = pick;
+
+// ══ 목록 설정: 문서 유형 · 지역 · 언어 ══════════════════════════
+const COUNTRIES = ["Afghanistan","Albania","Algeria","Andorra","Angola","Argentina","Armenia","Australia","Austria","Azerbaijan", "Bahamas","Bahrain","Bangladesh","Barbados","Belarus","Belgium","Belize","Benin","Bhutan","Bolivia", "Bosnia and Herzegovina","Botswana","Brazil","Brunei","Bulgaria","Burkina Faso","Burundi","Cambodia","Cameroon","Canada", "Cape Verde","Central African Republic","Chad","Chile","China","Colombia","Comoros","Congo","Costa Rica","Croatia", "Cuba","Cyprus","Czech Republic","Democratic Republic of the Congo","Denmark","Djibouti","Dominican Republic","Ecuador","Egypt","El Salvador", "Estonia","Eswatini","Ethiopia","Fiji","Finland","France","Gabon","Gambia","Georgia","Germany", "Ghana","Greece","Guatemala","Guinea","Haiti","Honduras","Hong Kong","Hungary","Iceland","India", "Indonesia","Iran","Iraq","Ireland","Israel","Italy","Ivory Coast","Jamaica","Japan","Jordan", "Kazakhstan","Kenya","Kuwait","Kyrgyzstan","Laos","Latvia","Lebanon","Libya","Lithuania","Luxembourg", "Macau","Madagascar","Malawi","Malaysia","Maldives","Mali","Malta","Mauritania","Mauritius","Mexico", "Moldova","Monaco","Mongolia","Montenegro","Morocco","Mozambique","Myanmar","Namibia","Nepal","Netherlands", "New Zealand","Nicaragua","Niger","Nigeria","North Macedonia","Norway","Oman","Pakistan","Panama","Papua New Guinea", "Paraguay","Peru","Philippines","Poland","Portugal","Qatar","Romania","Russia","Rwanda","Saudi Arabia", "Senegal","Serbia","Singapore","Slovakia","Slovenia","Somalia","South Africa","South Korea","Spain","Sri Lanka", "Sudan","Sweden","Switzerland","Syria","Taiwan","Tajikistan","Tanzania","Thailand","Togo","Trinidad and Tobago", "Tunisia","Turkey","Turkmenistan","Uganda","Ukraine","United Arab Emirates","United Kingdom","United States","Uruguay","Uzbekistan", "Venezuela","Vietnam","Yemen","Zambia","Zimbabwe",];
+const MODES = {manual: '일반 매뉴얼 · 단계 안내 + 화면 그림', protocol: '프로토콜 · 설정 방법 + Type + 시리얼 + 쪽 전체 그림'};
+let LISTS = null, LEDIT = null, LORDER = null, LDRAG = null;
+const pure = l => ({doc_types: l.doc_types, regions: l.regions, languages: l.languages});
+const labelMap = k => Object.fromEntries(((LISTS || DEMO_DATA.lists)[k] || []).map(x => [x.id, x.name]));
+const used = (k, id) => (id && LISTS && LISTS.usage && LISTS.usage[k] && LISTS.usage[k][id]) || 0;
+const esc = t => String(t ?? '').replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const firstTypeId = () => ((LISTS || DEMO_DATA.lists).doc_types.find(t => !t.hidden) || {id: 'user'}).id;
+const protoTypeId = () => ((LISTS || DEMO_DATA.lists).doc_types.find(t => t.mode === 'protocol' && !t.hidden) || {id: firstTypeId()}).id;
+
+async function loadLists() {
+  LISTS = await api('/admin/lists'); LEDIT = clone(pure(LISTS));
+  $('countryList').innerHTML = COUNTRIES.map(c => `<option value="${esc(c)}">`).join('');
+  renderLists(); fillDtypes(); fillLangs(); setRegions('ALL');
+}
+function renderLists() {
+  if (!LEDIT) return;
+  const ord = k => LORDER === k;
+  const head = (k, i, it) => `<td>${ord(k) ? '<span class="handle">⋮⋮</span>' : i + 1}</td>`;
+  const del = (k, i, it) => it.default ? '<span class="lock">기본</span>' : used(k, it.id) ? '<span class="lock">사용 중</span>'
+    : `<button class="btn danger" style="padding:4px 10px" data-del-k="${k}" data-i="${i}">삭제</button>`;
+  const tr = (k, i, it, cells) => `<tr data-i="${i}" ${ord(k) ? 'draggable="true"' : ''} class="${it.id ? '' : 'newrow'}">${head(k, i, it)}${cells}</tr>`;
+  $('lt-doc_types').innerHTML = LEDIT.doc_types.map((it, i) => tr('doc_types', i, it,
+    `<td class="nm"><input data-f="name" value="${esc(it.name)}"></td>
+     <td><select data-f="mode">${Object.entries(MODES).map(([v, l]) => `<option value="${v}" ${it.mode === v ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+     <td>${used('doc_types', it.id)}개</td><td><button class="tgl ${it.hidden ? 'off' : ''}" data-f="hidden" title="문서 올리기 선택지에 표시"></button></td>
+     <td>${del('doc_types', i, it)}</td>`)).join('');
+  $('lt-regions').innerHTML = LEDIT.regions.map((it, i) => tr('regions', i, it,
+    `<td class="nm"><input data-f="name" value="${esc(it.name)}"></td>
+     <td>${it.default ? '<span class="lock">위 지역에 없는 나머지 모든 국가 (자동)</span>'
+        : (it.countries || []).map((c, j) => `<span class="ctag">${esc(c)} <i data-cdel="${j}">×</i></span>`).join('')
+          + `<span class="cadd"><input list="countryList" placeholder="+ 국가 입력" data-cadd="${i}"></span>`}</td>
+     <td>${used('regions', it.id)}개</td><td>${del('regions', i, it)}</td>`)).join('');
+  $('lt-languages').innerHTML = LEDIT.languages.map((it, i) => tr('languages', i, it,
+    `<td class="nm"><input data-f="name" value="${esc(it.name)}"></td>
+     <td>${LISTS.languages.some(x => x.id === it.id) && it._saved !== false ? esc(it.id)
+        : `<input data-f="id" value="${esc(it.id || '')}" placeholder="예: ja" style="width:90px;padding:5px 7px">`}</td>
+     <td>${used('languages', it.id)}개</td><td>${del('languages', i, it)}</td>`)).join('');
+  document.querySelectorAll('[data-order]').forEach(b => b.textContent = LORDER === b.dataset.order ? '순서 저장' : '순서 편집');
+  document.querySelectorAll('table.lt').forEach(t => t.classList.toggle('reorder', LORDER === t.dataset.k));
+  lDirty();
+}
+function lDirty() {
+  const d = JSON.stringify(LEDIT) !== JSON.stringify(pure(LISTS));
+  $('lsavebar').classList.toggle('show', d && !LORDER);
+}
+// 입력 변경 (다시 그리지 않음 → 입력 중 커서 유지)
+$('tab-lists').addEventListener('input', e => {
+  const el = e.target, tr = el.closest('tr[data-i]'), t = el.closest('table.lt');
+  if (!tr || !t || !el.dataset.f) return;
+  LEDIT[t.dataset.k][+tr.dataset.i][el.dataset.f] = el.dataset.f === 'id' ? el.value.trim().toLowerCase() : el.value;
+  lDirty();
+});
+$('tab-lists').addEventListener('change', e => {        // 국가 추가 (목록에서 고르거나 입력 후 Enter)
+  const el = e.target;
+  if (el.dataset.cadd === undefined || !el.value.trim()) return;
+  addCountry(+el.dataset.cadd, el.value.trim());
+});
+$('tab-lists').addEventListener('keydown', e => {
+  const el = e.target;
+  if (e.key !== 'Enter') return;
+  if (el.dataset.cadd !== undefined && el.value.trim()) { e.preventDefault(); addCountry(+el.dataset.cadd, el.value.trim()); }
+  const k = (el.id || '').startsWith('add-') ? el.id.slice(4) : null;
+  if (k) addItem(k);
+});
+function addCountry(i, name) {
+  const c = COUNTRIES.find(x => x.toLowerCase() === name.toLowerCase()) || name;
+  const other = LEDIT.regions.find((r, j) => j !== i && (r.countries || []).some(x => x.toLowerCase() === c.toLowerCase()));
+  if (other) { banner(`${c} 은(는) 이미 '${other.name}' 지역에 있어요.`, 'err'); renderLists(); return; }
+  const r = LEDIT.regions[i]; r.countries = r.countries || [];
+  if (!r.countries.some(x => x.toLowerCase() === c.toLowerCase())) r.countries.push(c);
+  renderLists();
+  const inp = document.querySelector(`[data-cadd="${i}"]`); if (inp) inp.focus();
+}
+function addItem(k) {
+  const inp = $('add-' + k), name = inp.value.trim();
+  if (!name) { inp.focus(); return; }
+  if (LEDIT[k].some(x => x.name === name)) { banner('같은 이름이 이미 있어요.', 'err'); return; }
+  const row = k === 'doc_types' ? {name, mode: 'manual', hidden: false} : k === 'regions' ? {name, countries: []} : {name, id: '', _saved: false};
+  if (k === 'regions') LEDIT.regions.splice(LEDIT.regions.findIndex(r => r.default), 0, row);   // '나머지 국가' 지역은 항상 맨 아래
+  else LEDIT[k].push(row);
+  inp.value = ''; renderLists();
+}
+$('tab-lists').addEventListener('click', async e => {
+  const b = e.target.closest('button, i[data-cdel]'); if (!b) return;
+  const tr = b.closest('tr[data-i]'), t = b.closest('table.lt');
+  if (b.dataset.add) return addItem(b.dataset.add);
+  if (b.dataset.order) {
+    const k = b.dataset.order;
+    if (LORDER === k) { LORDER = null; return saveLists(); }   // '순서 저장'
+    LORDER = k; return renderLists();
+  }
+  if (b.dataset.f === 'hidden') { const it = LEDIT.doc_types[+tr.dataset.i]; it.hidden = !it.hidden; return renderLists(); }
+  if (b.dataset.cdel !== undefined) { LEDIT.regions[+tr.dataset.i].countries.splice(+b.dataset.cdel, 1); return renderLists(); }
+  if (b.dataset.delK) { LEDIT[b.dataset.delK].splice(+b.dataset.i, 1); return renderLists(); }
+});
+// 순서 끌기
+document.querySelectorAll('table.lt tbody').forEach(tb => {
+  const k = tb.id.slice(3);
+  tb.addEventListener('dragstart', e => { const tr = e.target.closest('tr'); if (LORDER !== k || !tr) return; LDRAG = +tr.dataset.i; tr.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move'; });
+  tb.addEventListener('dragover', e => { if (LDRAG === null || LORDER !== k) return; e.preventDefault(); const tr = e.target.closest('tr');
+    tb.querySelectorAll('tr').forEach(x => x.classList.toggle('over', x === tr)); });
+  tb.addEventListener('drop', e => { if (LDRAG === null || LORDER !== k) return; e.preventDefault(); const tr = e.target.closest('tr'); if (!tr) return;
+    const list = LEDIT[k], [it] = list.splice(LDRAG, 1); list.splice(+tr.dataset.i, 0, it);
+    if (k === 'regions') { const d = list.findIndex(r => r.default); list.push(...list.splice(d, 1)); }   // 기본 지역은 맨 아래 고정
+    LDRAG = null; renderLists(); });
+  tb.addEventListener('dragend', () => { LDRAG = null; tb.querySelectorAll('tr').forEach(x => x.classList.remove('dragging', 'over')); });
+});
+async function saveLists() {
+  const body = clone(LEDIT); body.languages.forEach(l => delete l._saved);
+  try {
+    const j = await api('/admin/lists', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (DEMO) { (j.languages || []).forEach(l => l.id = l.id || l.name.slice(0, 2)); (j.regions || []).forEach(r => r.id = r.id || r.name);
+      (j.doc_types || []).forEach(t => t.id = t.id || 'T' + Math.random().toString(36).slice(2, 5)); }
+    LISTS = j; LEDIT = clone(pure(LISTS)); LORDER = null;
+    renderLists(); fillDtypes(); fillLangs(); setRegions(getRegions()); renderTable();
+    banner(j.message || '목록을 저장했어요.');
+  } catch (err) { if (err.message !== '401') banner(err.message, 'err'); renderLists(); }
+}
+$('lsave').onclick = saveLists;
+$('lundo').onclick = () => { LEDIT = clone(pure(LISTS)); LORDER = null; renderLists(); };
+
+// ── 문서 올리기 선택지 (목록 설정 기준)
+function fillDtypes(keep) {
+  const cur = keep || getDtype();
+  const items = (LISTS || DEMO_DATA.lists).doc_types.filter(t => !t.hidden || t.id === keep);
+  $('dtype').innerHTML = items.map(t => `<button type="button" data-v="${esc(t.id)}">${esc(t.name)}</button>`).join('');
+  setDtype(items.some(t => t.id === cur) ? cur : firstTypeId());
+}
+function fillLangs(keep) {
+  const cur = keep || $('flang').value;
+  const items = (LISTS || DEMO_DATA.lists).languages;
+  $('flang').innerHTML = items.map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('')
+    + (keep && !items.some(l => l.id === keep) ? `<option value="${esc(keep)}">${esc(keep)}</option>` : '');
+  $('flang').value = cur && [...$('flang').options].some(o => o.value === cur) ? cur : (items[0] || {}).id;
+}
+function setRegions(v) {
+  const sel = (v || '').split(';').filter(x => x && x !== 'ALL');
+  $('fregions').innerHTML = (LISTS || DEMO_DATA.lists).regions.map(r =>
+    `<button type="button" class="mchip ${sel.includes(r.id) ? 'on' : ''}" data-r="${esc(r.id)}">${esc(r.name)}</button>`).join('');
+}
+const getRegions = () => [...document.querySelectorAll('#fregions .mchip.on')].map(b => b.dataset.r).join(';') || 'ALL';
+$('fregions').addEventListener('click', e => { const b = e.target.closest('.mchip'); if (b) b.classList.toggle('on'); });
+
+// 문서 유형: 직접 고르면 그 값 유지, 아니면 파일명으로 자동 (ECR·Protocol → 프로토콜 문서)
+let DT_MANUAL = false;
+const setDtype = v => document.querySelectorAll('#dtype button').forEach(x => x.classList.toggle('on', x.dataset.v === v));
+const getDtype = () => (document.querySelector('#dtype .on') || {dataset: {v: 'user'}}).dataset.v;
+$('dtype').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { setDtype(b.dataset.v); DT_MANUAL = true; } });
 // 파일명으로 문서 ID·이름 자동 입력 (직접 고친 값은 덮어쓰지 않음)
 let AUTO_ID = '', AUTO_NAME = '';
 function idFromName(base) {
@@ -530,11 +734,13 @@ function pick() {
   const base = f.name.replace(/\.pdf$/i, '').trim();
   if (!$('fid').value.trim() || $('fid').value === AUTO_ID) $('fid').value = AUTO_ID = idFromName(base);
   if (!$('fname').value.trim() || $('fname').value === AUTO_NAME) $('fname').value = AUTO_NAME = base;
+  if (!DT_MANUAL) setDtype(/ecr|protocol|프로토콜/i.test(f.name) ? protoTypeId() : firstTypeId());
 }
 $('upBtn').onclick = async () => {
   if (EDITING) {
-    const body = {manual_name: $('fname').value.trim(), product: $('fproduct').value, region: $('fregion').value, language: $('flang').value,
-      models: [...document.querySelectorAll('#fmodels .mchip.on')].map(b => b.dataset.m).join(';'), min_role: document.querySelector('#role .on').dataset.v};
+    const body = {manual_name: $('fname').value.trim(), product: $('fproduct').value, region: getRegions(), language: $('flang').value,
+      models: [...document.querySelectorAll('#fmodels .mchip.on')].map(b => b.dataset.m).join(';'), min_role: document.querySelector('#role .on').dataset.v,
+      doc_type: getDtype()};
     try { const j = await api('/admin/documents/' + EDITING, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
       banner(j.message || '수정했어요.'); $('uploadCard').classList.add('hide'); resetUploadCard(); refresh(); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
     return;
@@ -542,9 +748,11 @@ $('upBtn').onclick = async () => {
   const f = $('file').files[0]; if (!f && !DEMO) { banner('PDF 파일을 먼저 선택해 주세요.', 'err'); return; }
   const fd = new FormData(); if (f) fd.append('file', f);
   if (!$('fid').value.trim() || !$('fname').value.trim()) { banner('문서 ID와 문서 이름을 입력해 주세요.', 'err'); return; }
-  [['manual_id', 'fid'], ['manual_name', 'fname'], ['product', 'fproduct'], ['region', 'fregion'], ['language', 'flang']].forEach(([k, id]) => fd.append(k, $(id).value.trim()));
+  [['manual_id', 'fid'], ['manual_name', 'fname'], ['product', 'fproduct'], ['language', 'flang']].forEach(([k, id]) => fd.append(k, $(id).value.trim()));
   fd.append('models', [...document.querySelectorAll('#fmodels .mchip.on')].map(b => b.dataset.m).join(';'));
   fd.append('min_role', document.querySelector('#role .on').dataset.v);
+  fd.append('doc_type', getDtype());
+  fd.append('region', getRegions());
   $('upBtn').disabled = true; $('upBtn').textContent = '올리는 중...';
   try { const j = await api('/admin/documents', {method: 'POST', body: fd}); banner(j.message); refresh(); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
   $('upBtn').disabled = false; $('upBtn').textContent = '올리기';

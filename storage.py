@@ -16,7 +16,7 @@ BASE = Path(__file__).parent
 PUBLIC_CATALOG = BASE / "data" / "manual_catalog.csv"
 PUBLIC_INDEX = BASE / "data" / "index"
 PRIVATE_DIR = Path(os.getenv("PRIVATE_DIR")) if os.getenv("PRIVATE_DIR") else None
-FIELDS = ["manual_id", "product", "region", "models", "language", "manual_name", "pdf_path", "min_role"]
+FIELDS = ["manual_id", "product", "region", "models", "language", "manual_name", "pdf_path", "min_role", "doc_type"]
 
 
 def private_catalog() -> Path | None:
@@ -38,6 +38,14 @@ def row_of(manual_id: str) -> dict:
         if r["manual_id"] == manual_id:
             return r
     raise FileNotFoundError(f"catalog에 없는 매뉴얼: {manual_id}")
+
+
+def doc_type(manual_id: str) -> str:
+    """문서 유형: user(사용자 매뉴얼) / service(서비스 매뉴얼) / function(기능 매뉴얼) / protocol(프로토콜 문서)"""
+    try:
+        return row_of(manual_id).get("doc_type") or "user"
+    except FileNotFoundError:
+        return "user"
 
 
 def is_private(manual_id: str) -> bool:

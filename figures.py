@@ -136,9 +136,21 @@ def _build_figures_locked(manual_id, pdfium):
     pdf = pdfium.PdfDocument(str(_pdf_path(manual_id)))
     result = {}
     try:
+        W0, H0 = pdf[0].get_size()
+        # 프로토콜 문서(쪽 전체가 도식)·가로형 PDF(PPT 슬라이드) → 쪽 전체를 그림 한 장으로
+        import lists
+        whole = lists.doc_mode(storage.doc_type(manual_id)) == "protocol" or W0 > H0
         for i in range(len(pdf)):
             page = pdf[i]
             tp = page.get_textpage()
+            if whole:
+                W, H = page.get_size()
+                text = _clean(tp.get_text_range())
+                if len(text) < 30:
+                    continue
+                result[str(i + 1)] = [{"id": f"{i + 1}-1", "bbox": [0, 0, round(W, 1), round(H, 1)],
+                                       "context": text[:200], "inside": "", "full": True}]
+                continue
             figs = detect_page(page, tp)
             for n, f in enumerate(figs, 1):
                 f["id"] = f"{i + 1}-{n}"
