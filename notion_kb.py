@@ -32,6 +32,29 @@ MANUAL_NAME = "기능 매뉴얼(노션)"
 OFFSET = 9_000_000                         # 다른 문서와 겹치지 않는 '문서 페이지' 번호 구간
 SEM_MIN = float(os.getenv("NOTION_SEM_MIN", "0.72"))   # 노션 항목을 '관련 있음'으로 볼 의미 유사도 (실서버에서 조정)
 KIND_LABEL = {"menu": "메뉴", "param": "파라미터", "key": "기능키", "define": "기능 디파인"}
+# 화면 '출처'에 보이는 이름 ('노션'이라는 말은 쓰지 않음)
+SOURCE_NAME = {"menu": "메뉴 매뉴얼", "param": "파라미터 매뉴얼", "key": "기능키 매뉴얼", "define": "디파인 매뉴얼"}
+
+
+def source_name(e: dict) -> str:
+    return SOURCE_NAME.get(e.get("kind"), "기능 매뉴얼")
+
+
+def code_label(e: dict) -> str:
+    """출처·목록 표기용 번호: M1872 / P535 / 22번"""
+    c = (e.get("code") or "").upper()
+    return (c[1:] + "번") if c.startswith("K") else c
+
+
+def clean_title(t: str) -> str:
+    """'메시지 표시시간(0.1s)' → '메시지표시시간' (괄호·공백 제거, 메세지/메시지 통일) — 정확한 이름 비교용"""
+    t = re.sub(r"[\(\[（].*?[\)\]）]", "", t or "")
+    return re.sub(r"\s+", "", t).lower().replace("메세지", "메시지")
+
+
+def unfinished(e: dict) -> bool:
+    """제목에 '작성'(작성 중 · 작성필요 · 작성해야함 · 미작성)이 붙은 항목은 싣지 않음"""
+    return "작성" in (e.get("title") or "") + " " + (e.get("code_raw") or "")
 
 STATUS = {"state": "없음"}
 _lock = threading.Lock()
@@ -86,7 +109,8 @@ def summary() -> dict:
 def entry_text(e: dict) -> str:
     """검색·답변에 쓰는 글 (머리말 + 본문)"""
     head = [f"[{KIND_LABEL.get(e['kind'], e['kind'])} {e.get('code', '')}] {e.get('title', '')}"
-            + (f" ({e['title_en']})" if e.get("title_en") else "")]
+            + (f" ({e['title_en']})" if e.get("title_en") else "")
+            + (f" / {e['title_ko']}" if e.get("title_ko") and e.get("title_ko") != e.get("title") else "")]
     if e.get("models"):
         head.append("적용 모델: " + ", ".join(e["models"]))
     if e.get("regions"):
@@ -128,7 +152,7 @@ def validate(bundle: dict) -> list:
             raise ValueError(f"항목 형식 오류: {str(e)[:80]}")
         if e.get("min_role") not in (None, "user", "partner", "rnd"):
             raise ValueError(f"min_role 값 오류: {e.get('id')}")
-    return entries
+    return [e for e in entries if not unfinished(e)]
 
 
 def import_bundle(bundle: dict):
@@ -266,21 +290,28 @@ def search(query: str, question: str, pool: list, top_k: int, keyword_score, emb
         except Exception as e:
             print(f"⚠ 노션 임베딩 검색 실패 → 키워드만: {e}")
     codes = codes_in(question)
-    q = (question or "").replace(" ", "").lower()
+    q = clean_title(question)
+    # 이름이 질문에 그대로 들어 있으면(괄호 속 단위 등은 빼고 비교) 가장 먼저
+    named = []
+    for j, (_, e) in enumerate(pool):
+        names = {clean_title(e.get(k) or "") for k in ("title", "title_ko", "title_en")}
+        named.append(any(len(t) >= 3 and t in q for t in names))
+    # 같은 번호에 여러 항목(M1873 판매기능 13개 등)이 있으면, 이름까지 맞는 항목만 번호 가산점
+    named_codes = {(e.get("code") or "").upper() for j, (_, e) in enumerate(pool) if named[j]}
     for j, (_, e) in enumerate(pool):
         code = (e.get("code") or "").upper()
         if code and code in codes:
-            score[j] += 2.0                          # 메뉴코드·파라미터 번호를 콕 집은 질문
-        t = (e.get("title") or "").replace(" ", "").lower()
-        if len(t) >= 3 and t in q:
-            score[j] += 0.6
+            score[j] += 2.0 if (named[j] or code not in named_codes) else 0.3
+        if named[j]:
+            score[j] += 1.5
     order = np.argsort(-score)[:top_k]
     # 상대 점수(score)는 순서용. '정말 관련 있는지'는 절대값(relevant)으로 판단:
     #   번호를 콕 집었거나, 질문 단어의 40% 이상이 겹치거나, 의미 유사도가 높을 때
     out = []
     for j in order:
         code = (pool[j][1].get("code") or "").upper()
-        relevant = code in codes or raw_kw[j] >= 0.4 or raw_sem[j] >= SEM_MIN
+        relevant = (code in codes and (named[j] or code not in named_codes)) or named[j] \
+            or raw_kw[j] >= 0.4 or raw_sem[j] >= SEM_MIN
         out.append((pool[j][0], pool[j][1], float(score[j]), bool(relevant)))
     return out
 

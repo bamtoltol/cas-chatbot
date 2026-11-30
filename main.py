@@ -81,6 +81,9 @@ def chat(req: ChatRequest, request: Request, authorization: str | None = Header(
     if request.headers.get("x-forwarded-proto") == "https":   # Railway 등 배포 환경
         base = base.replace("http://", "https://", 1)
     for s in result.get("sources", []):
+        if not s.get("page"):                          # 목록 카드의 출처(목차 등)는 그림 없음
+            s["image_url"] = None
+            continue
         if s["manual_id"] == notion_kb.MANUAL_ID:      # 노션 항목: 근거 '쪽' 그림 대신 첫 사진
             e = notion_kb.load()[0][s["page"] - 1]
             first = next((im for im in e.get("images", []) if im.get("saved")), None)
@@ -105,6 +108,47 @@ def chat(req: ChatRequest, request: Request, authorization: str | None = Header(
         for m in p["matches"]:
             m["image_url"] = img_url(base, "figure-image", m["manual_id"], m["fig_id"])
     return result
+
+
+class ImageRef(BaseModel):
+    kind: str          # figure-image / page-image / notion-image
+    manual_id: str
+    item: str          # 그림 번호(local_id) · 쪽 번호 · 노션 '항목id_n'
+
+
+class ImageUrlsRequest(BaseModel):
+    items: list[ImageRef] = []
+
+
+def _can_view(manual_id: str, item: str, role: str) -> bool:
+    """이 권한으로 그 문서(그림)를 볼 수 있는지 — 처음 답변 때와 같은 기준"""
+    from rag import ROLE_LEVEL, normalize_role
+    level = ROLE_LEVEL[normalize_role(role)]
+    if manual_id == notion_kb.MANUAL_ID:
+        m = re.fullmatch(r"([0-9a-f-]{32,36})_\d{1,3}", item)
+        e = next((x for x in notion_kb.load()[0] if m and x.get("id") == m.group(1)), None)
+        return bool(e) and notion_kb.role_ok(e, normalize_role(role))
+    row = next((r for r in storage.catalog_rows() if r["manual_id"] == manual_id), None)
+    if row is None:
+        return not _private(manual_id)               # 공개 매뉴얼(GitHub 관리)
+    return ROLE_LEVEL.get(normalize_role(row.get("min_role") or "user"), 0) <= level
+
+
+@app.post("/image-urls")
+def image_urls(req: ImageUrlsRequest, request: Request, authorization: str | None = Header(default=None)):
+    """이관된 문의처럼 나중에 다시 여는 화면용: 저장해 둔 그림 정보 → 새 서명 주소(1시간)
+    로그인 토큰으로 권한을 다시 확인하고, 볼 수 없는 그림은 url 을 null 로 돌려줌"""
+    who = resolve_role(authorization)
+    base = str(request.base_url).rstrip("/")
+    if request.headers.get("x-forwarded-proto") == "https":
+        base = base.replace("http://", "https://", 1)
+    out = []
+    for it in req.items[:60]:
+        kind = it.kind if it.kind in ("figure-image", "page-image", "notion-image") else None
+        ok = bool(kind) and _can_view(it.manual_id, it.item, who["role"])
+        out.append({"kind": it.kind, "manual_id": it.manual_id, "item": it.item,
+                    "url": img_url(base, kind, it.manual_id, it.item) if ok else None})
+    return {"role": who["role"], "items": out}
 
 
 def decode_images(items: list) -> list:

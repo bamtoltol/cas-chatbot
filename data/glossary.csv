@@ -42,3 +42,7 @@ IP,통신설정 메뉴코드 1913
 메인보드,Mainboard motherboard connector
 로드셀,load cell A/D module
 커넥터,connector cable
+반올림,round rounding round off price round 가격 반올림
+가격 반올림,round rounding round off price round
+버림,round down truncate 절사
+절사,round down truncate 버림

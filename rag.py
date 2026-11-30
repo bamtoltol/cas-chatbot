@@ -199,6 +199,34 @@ def toc_entries(manual_id: str):
     return _toc_cache[manual_id]
 
 
+_toc_names_cache = {}
+
+
+def toc_names(manual_id: str) -> dict:
+    """목차의 메뉴코드 → 이름 (쪽 번호가 없는 '- 목록 (메뉴코드 1252)' 줄도 포함, 앞 항목 이름을 붙여 '원산지 목록')"""
+    if manual_id not in _toc_names_cache:
+        out, base = {}, ""
+        try:
+            pages, _ = load_index(manual_id)
+        except Exception:
+            pages = []
+        for p in pages:
+            if not p.get("is_toc"):
+                continue
+            for m in re.finditer(r"^\s*(?:[\d.]+\s*)?(-\s*)?([^\n(]{1,40}?)\s*\((?:메뉴코드|Menu\s*Code|MENU)\s*([0-9A-Z]{4})\)",
+                                 p["text"], re.M | re.I):
+                name = m.group(2).strip(" .-")
+                if m.group(1) and name in ("목록", "삭제", "입력", "보기") and base:   # '- 목록' → '원산지 목록'
+                    name = base + " " + name
+                elif m.group(1):
+                    pass
+                else:
+                    base = re.sub(r"\s*(입력|설정)$", "", name)
+                out.setdefault(m.group(3), name)
+        _toc_names_cache[manual_id] = out
+    return _toc_names_cache[manual_id]
+
+
 def toc_boost(manual_id: str, expanded: str):
     """질문(확장 후)에 목차 메뉴 이름이나 메뉴코드가 있으면 그 쪽에 가산점"""
     q = expanded.replace(" ", "").lower()
@@ -343,13 +371,16 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
     같은 메뉴(메뉴코드)의 사용자 매뉴얼 발췌도 있으면 **① 메뉴 설명**(사용자 매뉴얼 내용)을 먼저,
     그다음 **② 실제 설정·테스트 방법**(노션의 사용 전 설정·기능 사용 방법을 번호 단계로, 단계마다 맞는 {{그림:ID}}),
     노션에 참고 사항이 있으면 **③ 참고 사항**. 사용자 매뉴얼 발췌가 없으면 ②, ③만 쓴다.
-    발췌 머리말의 '먼저 필요한 설정'(예: M1261)은 화면에 따로 접힘 칸으로 보여지므로,
-    답변 첫 줄에 "먼저 M1261 설정이 필요합니다 (아래 '먼저 필요한 설정' 참고)" 한 문장만 쓰고 그 절차는 반복하지 않는다.
+    발췌 머리말의 '먼저 필요한 설정'은 화면에 따로 접힘 칸으로 보여지므로 답변에는 쓰지 않는다
+    (그 설정의 절차도, "먼저 ○○ 설정이 필요합니다" 같은 문장도 쓰지 않는다 — 서버가 따로 붙임).
+    질문한 항목만 설명하고, 다른 메뉴·파라미터 발췌는 질문과 직접 관련 있을 때만 쓴다.
+    답변에 '노션'이라는 말은 쓰지 않는다.
 15. [디파인 기능 안내]가 '있음'이고 질문이 그 기능에 대한 것이며 다른 발췌로 답할 수 없으면,
     기능 내용은 설명하지 말고 "@DEFINE@" 라고 안내한 뒤 found=false, escalate=true,
     escalate_reason="디파인 기능(R&D 확인 필요)" 으로 한다.
 16. 발췌에 "[디파인 기능]" 줄이 있고 문의자 권한이 R&D 이면, 답변 첫 줄에 그 줄의 문장
-    ("이 기능은 특정 디파인(…)을 사용하는 기능입니다.")을 그대로 쓴다.
+    ("이 기능은 특정 디파인(…)을 사용하는 기능입니다.")을 그대로 쓴다. R&D 가 아니면 디파인 이름·define 값은 절대 쓰지 않는다.
+17. 제품명·브랜드는 [문의 제품 정보]의 모델명만 쓴다. 발췌에 없는 다른 제품명·회사명을 지어내지 않는다.
 """.replace("@RESTRICTED@", RESTRICTED_MSG.replace("\n", " ")).replace("@DEFINE@", DEFINE_MSG.replace("\n", " "))
 
 
@@ -513,7 +544,7 @@ def notion_pools(product, model, country, role):
     region = country_to_region(country)
     out = {"normal": [], "define": [], "restricted": []}
     for i, e in enumerate(entries):
-        if not notion_kb.applies(e, product, model, country, region):
+        if notion_kb.unfinished(e) or not notion_kb.applies(e, product, model, country, region):
             continue
         if not notion_kb.role_ok(e, role):
             out["restricted"].append((i, e))
@@ -534,25 +565,62 @@ def notion_hit(i, e, score, role):
                 doc_type="notion", is_toc=False, notion=e)
 
 
+def _named(e: dict, question: str) -> bool:
+    q = notion_kb.clean_title(question)
+    return any(len(t) >= 3 and t in q for t in
+               (notion_kb.clean_title(e.get(k) or "") for k in ("title", "title_ko", "title_en")))
+
+
 def add_notion_hits(hits, notion, question, query, role, ctx):
-    """노션 검색 결과(최대 2개)를 붙이고, 디파인·권한 밖 항목이 더 잘 맞으면 그 사실만 ctx 에 표시"""
+    """노션 검색 결과(최대 2개)를 붙이고, 디파인·권한 밖 항목이 더 잘 맞으면 그 사실만 ctx 에 표시
+    - 질문이 번호·이름으로 콕 집은 노션 항목이 있으면 그 항목을 맨 앞에, 사용자 매뉴얼 발췌는 같은 메뉴 쪽 위주로 줄임
+    - 그 항목의 '먼저 필요한 설정' 항목은 본문 발췌에서 빼고 접힘 칸으로만 보여줌"""
     s = lambda pool, k: notion_kb.search(query, question, pool, k, keyword_score, embed_query)
-    found = [x for x in s(notion["normal"], 2) if x[3]]          # 관련 있는 것만
+    found = [x for x in s(notion["normal"], 3) if x[3]]          # 관련 있는 것만
     codes = notion_kb.codes_in(question)
+    d = [x for x in s(notion["define"], 1) if x[3]]
+    named = [x for x in found if _named(x[1], question)]
+    d_named = bool(d) and _named(d[0][1], question)
+    if named:                      # 이름까지 맞는 항목이 1순위
+        strong = named
+    elif d_named:                  # 이름으로 콕 집은 게 디파인 항목 → 같은 번호의 다른 항목으로 답하지 않음
+        strong, found = [], []
+    else:                          # 번호만 맞음
+        strong = [x for x in found if (x[1].get("code") or "").upper() in codes]
+        same = [(i, e) for k in ("normal", "define") for i, e in notion[k] if (e.get("code") or "").upper() in codes]
+        if len(same) >= 3:         # 한 번호에 세부 항목이 여럿(M1873 판매기능 13개) → 고르게 목록으로, 아무거나 답하지 않음
+            ctx["ambiguous"] = [(i, e, k) for k in ("normal", "define") for i, e in notion[k]
+                                if (e.get("code") or "").upper() in codes]
+            strong, found = [], [x for x in found if (x[1].get("code") or "").upper() not in codes]
+    if strong:
+        main = strong
+    else:                          # 검색된 항목 중 다른 항목을 '먼저 필요한 설정'으로 가진 항목이 질문의 본 항목
+        fc = {(x[1].get("code") or "").upper() for x in found}
+        main = [x for x in found if fc & {c.upper() for c in x[1].get("prereq") or []}][:1] or found[:1]
+    pre = {c.upper() for x in main for c in (x[1].get("prereq") or [])}
+    found = main + [x for x in found if x not in main and not strong and (x[1].get("code") or "").upper() not in pre]
+    found = found[:2]
+    ctx["notion_related"] = [x for x in s(notion["normal"], 6) if x not in found][:4]
     add = [notion_hit(i, e, sc, role) for i, e, sc, _ in found]
     best = max([sc for _, _, sc, _ in found] + [0])
     ctx.setdefault("define", "")
-    d = [x for x in s(notion["define"], 1) if x[3]]
-    if d and (not found or (d[0][1].get("code") or "").upper() in codes or d[0][2] >= best):
+    if d and (not found or (d[0][1].get("code") or "").upper() in codes or d_named or d[0][2] >= best):
         e = d[0][1]
         ctx["define"] = f"있음 ({notion_kb.KIND_LABEL.get(e['kind'], '')} {e.get('code', '')} {e.get('title', '')})"
+        ctx["define_strong"] = d_named and not named
     r = [x for x in s(notion["restricted"], 1) if x[3]]
     if r and not ctx.get("restricted") and (not found or (r[0][1].get("code") or "").upper() in codes or r[0][2] >= best):
         ctx["restricted"] = "있음 (상위 권한 전용 기능 매뉴얼에서 관련 내용 검색됨)"
-    if add:   # 메뉴코드를 콕 집은 질문이면 노션 항목을 맨 앞에
-        front = [h for h in add if (h["notion"].get("code") or "").upper() in codes]
+    if add:
+        front = [h for h in add if any(h["notion"] is x[1] for x in strong)]
         rest = [h for h in add if h not in front]
-        hits = front + hits[:max(2, TOP_K - len(add))] + rest
+        if front:   # 콕 집은 항목 → 사용자 매뉴얼은 같은 메뉴코드가 적힌 쪽 + 최상위 1쪽만
+            nums = {re.sub(r"\D", "", h["notion"].get("code") or "") for h in front} - {""}
+            same = [h for h in hits if any(re.search(rf"(메뉴코드|MENU|Menu|menu)\s*{n}(?!\d)", h["text"]) for n in nums)]
+            other = [h for h in hits if h not in same][:1]
+            hits = front + same[:2] + other + rest
+        else:
+            hits = hits[:max(2, TOP_K - len(add))] + rest
     return hits
 
 
@@ -666,6 +734,65 @@ def add_protocol_pages(hits: list, manuals: list, question: str) -> list:
     return front + hits + back
 
 
+def is_korean(text: str) -> bool:
+    return bool(re.search(r"[가-힣]", text or ""))
+
+
+def _ask(code_lbl: str, name: str, question: str) -> str:
+    return f"{code_lbl} {name} 설정 방법" if is_korean(question) else f"How to use {code_lbl} {name}"
+
+
+def related_items(question, ctx, hits, role, manuals, used_pages=()):
+    """'혹시 이걸 찾으셨나요?' 버튼 (최대 3개): 답변에 쓰지 않은, 질문과 이름이 겹치는 다른 항목
+    → 누르면 question 문장이 그대로 전송됨. 디파인·권한 밖 항목은 넣지 않음"""
+    used = {(h.get("notion") or {}).get("code") for h in hits if h["gpage"] in used_pages} - {None}
+    out, seen = [], set(used)
+    words = {w for w in re.findall(r"[가-힣A-Za-z]{2,}", question.replace("메세지", "메시지"))
+             if w not in ("설정", "방법", "알려줘", "알려주세요", "어떻게", "있어", "하는", "how", "to", "the")}
+    for i, e, sc, rel in ctx.get("notion_related") or []:
+        code = e.get("code") or ""
+        name = e.get("title_ko") or e.get("title") or ""
+        if code in seen or not (rel or any(w.lower() in name.lower() for w in words)):
+            continue
+        seen.add(code)
+        lbl = notion_kb.code_label(e)
+        out.append({"label": f"{lbl} {name}".strip(), "question": _ask(lbl, name, question)})
+    for m in manuals:                     # 사용자 매뉴얼 목차에서 이름이 겹치는 메뉴
+        if len(out) >= 3:
+            break
+        for t in toc_entries(m["manual_id"]):
+            code = "M" + t["code"]
+            if code in seen or not any(w in t["name"] for w in words):
+                continue
+            if any(h["manual_id"] == m["manual_id"] and h["page"] == t["page"] and h["gpage"] in used_pages for h in hits):
+                continue
+            seen.add(code)
+            out.append({"label": f"{code} {t['name']}", "question": _ask(code, t["name"], question)})
+            if len(out) >= 3:
+                break
+    return out[:3]
+
+
+def ambiguous_catalog(ctx, question, role):
+    """한 번호에 세부 항목이 여럿이면 답변 아래 '어떤 기능인가요?' 목록 (누르면 그 항목 질문)"""
+    amb = ctx.get("ambiguous")
+    if not amb:
+        return None
+    import catalog
+    ko = is_korean(question)
+    items = []
+    for j, (i, e, k) in enumerate(amb):
+        lbl = notion_kb.code_label(e)
+        name = e.get("title_ko") or e.get("title") or ""
+        items.append({"id": f"a{j}", "parent": "", "kind": e["kind"], "code": lbl, "name": name, "name2": "",
+                      "group": "", "badge": "디파인" if k == "define" else "", "leaf": True, "count": 0,
+                      "question": _ask(lbl, name, question)})
+    lbl = notion_kb.code_label(amb[0][1])
+    title = (f"{lbl} 안에 세부 기능이 {len(items)}개 있어요. 어떤 기능인가요?" if ko
+             else f"{lbl} has {len(items)} settings. Which one do you mean?")
+    return {"kind": amb[0][1]["kind"], "title": title, "columns": catalog.COLUMNS["ko" if ko else "en"], "items": items}
+
+
 def answer(question: str, product: str, model: str = "", country: str = "",
            firmware: str = "", revision: str = "", role: str = "User", images: list = None) -> dict:
     t0 = time.time()
@@ -695,6 +822,35 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                                            if m["manual_id"] not in visible_ids]
     notion = notion_pools(product, model, country, role)
     has_notion = any(notion[k] for k in ("normal", "define", "restricted"))
+
+    # '메뉴 뭐 있어?' 같은 목록 질문 → AI 없이 목록 카드 (모델·국가·권한에 맞는 항목만)
+    import catalog
+    want = catalog.detect(question)
+    if want:
+        ko = {}
+        for m in select_manuals(product, "South Korea", model, role):
+            if _mode(m) != "protocol":
+                for c, n in toc_names(m["manual_id"]).items():
+                    ko.setdefault(c, n)
+        cat = catalog.build(want[0], want[1], question, product, model, country, role,
+                            [dict(m, doc_type=_mode(m)) for m in manuals], notion, toc_names, ko)
+        if cat:
+            srcs = [{"page": 0, "gpage": 0, "code": None, "printed_page": "목차", "title": "목차",
+                     "manual_id": m["manual_id"], "manual": m["manual_name"], "score": 0, "snippet": ""}
+                    for m in manuals if want[0] in ("menu", "all") and _mode(m) != "protocol"
+                    and toc_names(m["manual_id"])][:1]
+            kinds = {"param": "파라미터 매뉴얼", "key": "기능키 매뉴얼"}
+            srcs += [{"page": 0, "gpage": 0, "code": None, "printed_page": "", "title": v, "manual_id": notion_kb.MANUAL_ID,
+                      "manual": v, "score": 0, "snippet": ""} for k, v in kinds.items() if want[0] in (k, "all")]
+            return {
+                **base,
+                "answer": cat["title"], "catalog": cat,
+                "found": True, "escalate": False, "escalate_reason": "",
+                **route(intent, True, False, "", ai=ai),
+                "manual": " / ".join(s_["manual"] for s_ in srcs), "manual_id": None,
+                "documents": [m["manual_name"] for m in manuals], "figures": [], "sources": srcs,
+                "prerequisites": [], "related": [], "elapsed_ms": int((time.time() - t0) * 1000),
+            }
     # 권한 밖 문서는 '질문과 정말 관련 있을 때만' 있다고 안내 (문서가 있다는 것만으로는 안내하지 않음)
     r_rel = relevance(restricted, question) if restricted else (0.0, 0.0)
     v_rel = relevance(manuals, question) if (restricted and manuals) else (0.0, 0.0)
@@ -749,6 +905,18 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     if restricted_hit and not ctx.get("restricted"):   # '있다'는 사실만 Gemini 에 알림
         ctx["restricted"] = "있음 (상위 권한 전용 문서에서 질문과 관련된 내용이 검색됨)"
     ctx["photos"] = photo_note(photos)
+    if role != "rnd" and ctx.get("define_strong"):
+        # 이름으로 콕 집은 기능이 디파인 전용 → AI 를 거치지 않고 정해진 안내 (디파인 이름은 보여주지 않음)
+        reason = "디파인 기능(R&D 확인 필요)"
+        return {
+            **base,
+            "answer": DEFINE_MSG,
+            "found": False, "escalate": True, "escalate_reason": reason,
+            **route(intent, False, True, reason, ai=ai),
+            "manual": None, "manual_id": None, "documents": [m["manual_name"] for m in manuals],
+            "figures": [], "sources": [], "prerequisites": [], "related": related_items(question, ctx, [], role, manuals),
+            "elapsed_ms": int((time.time() - t0) * 1000),
+        }
     result, used_model = generate_answer(question, ctx, hits)
 
     # 줄바꿈 정리: 그림 표시는 단독 줄로, 번호 단계(1. 2. ...)는 새 줄에서 시작
@@ -778,7 +946,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         elif fid not in fig_map:
             answer_text = answer_text.replace("{{그림:%s}}" % fid, "")   # 없는 그림 ID 제거
 
-    used_pages = set(result.used_pages) or {h["gpage"] for h in hits}
+    # 답을 못 찾았으면(found=false) 검색만 한 쪽을 '근거'로 보여주지 않음 (근거가 있는데 왜 접수냐는 혼동 방지)
+    used_pages = set(result.used_pages) or ({h["gpage"] for h in hits} if result.found else set())
     if result.found:   # 단계에 그림이 빠졌으면 근거 페이지 그림 중 맞는 것을 자동 삽입
         answer_text, figures_used = attach_step_figures(
             answer_text, figures_used, [v for v in fig_map.values() if v["page"] in used_pages and not v["full"]])
@@ -791,17 +960,30 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                 figures_used.append(v["id"])
 
     answer_text = re.sub(r"\n[ \t]*\n[ \t]*\n+", "\n\n", answer_text).strip()
+    # AI 가 쓴 '먼저 ○○ 설정이 필요합니다' 문장은 지움 (서버가 접힘 칸 기준으로 정확히 다시 붙임)
+    answer_text = re.sub(r"^.*먼저\s*(MENU\s*)?[MPK]?\d{3,4}[^\n]*?설정이\s*필요합니다.*$\n?", "", answer_text, flags=re.M).strip()
+    if role != "rnd":   # 디파인 이름·문구는 R&D 에게만
+        answer_text = re.sub(r"[^\n.]*특정 디파인\([^)]*\)[^\n.]*\.?\s*", "", answer_text).strip()
+    answer_text = answer_text.replace("(노션)", "").replace("노션", "기능 매뉴얼")
     board_user = role == "user" and any(p["type"] == "board" for p in photos)
 
     prerequisites = notion_prereqs([h for h in hits if h.get("doc_type") == "notion" and h["gpage"] in used_pages],
                                    notion, role, manuals)
+    if prerequisites and result.found:   # 접힘 칸이 있으면 첫 줄에 한 문장 (번호는 접힘 칸과 똑같이)
+        names = ", ".join(p["code"] for p in prerequisites)
+        lead = (f"먼저 {names} 설정이 필요합니다 (아래 '먼저 필요한 설정' 참고)" if is_korean(question)
+                else f"{names} must be set up first (see 'Required settings' below)")
+        answer_text = lead + "\n" + answer_text
     sources = [
         {"page": h["page"], "gpage": h["gpage"], "code": (h.get("notion") or {}).get("code"),
-         "printed_page": h["printed_page"] or h["page"],   # 인쇄 쪽 번호를 못 읽은 문서(프로토콜·슬라이드)는 PDF 쪽 번호
+         # 인쇄 쪽 번호를 못 읽은 문서(프로토콜·슬라이드)는 PDF 쪽 번호 / 기능 매뉴얼은 항목 번호(M1872, P535, 22번)
+         "printed_page": notion_kb.code_label(h["notion"]) if h.get("notion") else (h["printed_page"] or h["page"]),
          "title": h["title"],
-         "manual_id": h["manual_id"], "manual": h["manual_name"], "score": h["score"], "snippet": h["text"][:200]}
+         "manual_id": h["manual_id"],
+         "manual": notion_kb.source_name(h["notion"]) if h.get("notion") else h["manual_name"],
+         "score": h["score"], "snippet": h["text"][:200]}
         for h in hits if h["gpage"] in used_pages
-    ]
+    ] if result.found else []
     return {
         **base,
         "answer": answer_text,
@@ -817,6 +999,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         "manual_id": primary["manual_id"] or notion_kb.MANUAL_ID,
         "documents": [m["manual_name"] for m in manuals],
         "sources": sources,
+        "related": related_items(question, ctx, hits, role, manuals, used_pages),
+        "catalog": ambiguous_catalog(ctx, question, role),
         "retrieved_pages": [h["gpage"] for h in hits],
         "model_used": used_model,
         "search_query": rewritten,

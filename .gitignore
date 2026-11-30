@@ -13,3 +13,4 @@ data/index/*_TS_*
 data/figure_images/*_TS_*/
 data/models/
 data/figure_images/
+eval/search_result.csv
