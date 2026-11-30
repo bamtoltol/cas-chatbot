@@ -57,6 +57,47 @@ def serial_config(textpage) -> str:
     return ", ".join(f"{k} {v}" for k, v in found.items())
 
 
+def wiring_note(page, textpage) -> str:
+    """케이블 배선도(양쪽 D-Sub 핀을 잇는 선)를 읽어 다이렉트/크로스 판정.
+    PDF 글자만으로는 선이 어떻게 이어졌는지 알 수 없어서, 선 끝점 옆의 핀 번호를 찾아 짝을 맞춤"""
+    import ctypes
+    import pypdfium2.raw as raw
+    digits = []
+    for i in range(textpage.count_chars()):
+        ch = textpage.get_text_range(i, 1)
+        if ch.isdigit():
+            l, b, r, t = textpage.get_charbox(i)
+            digits.append(((l + r) / 2, (b + t) / 2, ch))
+
+    def pin_near(x, y, side):
+        cand = [(abs(dx), d) for dx_x, dy, d in digits
+                for dx in [dx_x - x] if abs(dy - y) < 6 and 2 < (dx if side > 0 else -dx) < 30]
+        return min(cand)[1] if cand else None
+
+    pairs = []
+    for o in page.get_objects(max_depth=6):
+        if o.type != raw.FPDF_PAGEOBJ_PATH or raw.FPDFPath_CountSegments(o.raw) != 2:
+            continue
+        pts = []
+        for i in range(2):
+            seg = raw.FPDFPath_GetPathSegment(o.raw, i)
+            x, y = ctypes.c_float(), ctypes.c_float()
+            raw.FPDFPathSegment_GetPoint(seg, ctypes.byref(x), ctypes.byref(y))
+            pts.append((x.value, y.value))
+        (x1, y1), (x2, y2) = sorted(pts)
+        if x2 - x1 < 150:
+            continue
+        a, b = pin_near(x1, y1, -1), pin_near(x2, y2, +1)
+        if a and b:
+            pairs.append((int(a), int(b)))
+    if len(pairs) < 2:
+        return ""
+    pairs.sort()
+    cross = any(a != b for a, b in pairs)
+    kind = "크로스 케이블(Null modem: 송신·수신 선이 교차)" if cross else "다이렉트 케이블(같은 번호 핀끼리 연결)"
+    return "[케이블 배선] " + ", ".join(f"저울 {a}번 핀 ↔ ECR/PC {b}번 핀" for a, b in pairs) + f" → {kind}"
+
+
 def enrich_pages(pages: list, pdf_path) -> list:
     """프로토콜 문서의 쪽 글 앞에 [ECR 타입]·[시리얼 설정]·[설정 방법] 머리말을 붙이고 표시 정보 추가"""
     import pypdfium2 as pdfium
@@ -66,9 +107,10 @@ def enrich_pages(pages: list, pdf_path) -> list:
         pdf = pdfium.PdfDocument(str(pdf_path))
         try:
             serials = [serial_config(pdf[i].get_textpage()) for i in range(len(pdf))]
+            wirings = [wiring_note(pdf[i], pdf[i].get_textpage()) for i in range(len(pdf))]
         finally:
             pdf.close()
-    for p, serial in zip(pages, serials):
+    for p, serial, wiring in zip(pages, serials, wirings):
         title, nums = page_types(p["text"])
         head = []
         if title:
@@ -77,6 +119,8 @@ def enrich_pages(pages: list, pdf_path) -> list:
             head.append(f"[ECR 타입] {title} (타입 번호 {', '.join(map(str, nums))})")
         if serial:
             head.append(f"[시리얼 설정(RS-232c)] {serial}")
+        if wiring:
+            head.append(wiring)
         if re.search(r"Setting\s*Method", p["text"], re.I):
             p["setting"] = True
             p["title"] = p.get("title") if title else "Type Setting Method (저울에서 ECR 타입 설정 방법)"

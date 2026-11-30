@@ -38,6 +38,33 @@ def full() -> dict:
     return {p["name"]: [{"name": m["name"], "hidden": bool(m.get("hidden"))} for m in p["models"]] for p in _load()["products"]}
 
 
+def detect(question: str):
+    """질문 속 제품군·모델명 찾기 (모델 선택 없이 문의하는 R&D 용).
+    'pdn ecr 프로토콜' → ("Simple Weight Scale", "PDN"). 긴 이름부터 비교(CL5200N 이 CL5200 보다 먼저),
+    영문·숫자에 붙어 있으면 다른 단어로 봄. 옛 이름(이름 변경 기록)도 인식. 못 찾으면 ("", "")"""
+    import re
+    q = question or ""
+    d = _load()
+    cands = []
+    for p in d["products"]:
+        for m in p["models"]:
+            cands.append((m["name"], p["name"], m["name"]))
+        for old, new in d["aliases"]["model"].get(p["name"], {}).items():
+            cands.append((old, p["name"], _follow(d["aliases"]["model"][p["name"]], new)))
+    cands.sort(key=lambda c: -len(c[0]))
+    for key, prod, model in cands:
+        parts = [re.escape(x) for x in re.split(r"[\s\-_/]+", key.strip()) if x]
+        if not parts:
+            continue
+        pat = r"(?<![A-Za-z0-9])" + r"[\s\-_/]*".join(parts) + r"(?![A-Za-z0-9])"
+        if re.search(pat, q, re.I):
+            return prod, model
+    for p in d["products"]:                     # 모델 없이 제품군 이름만 쓴 경우
+        if p["name"].lower() in q.lower():
+            return p["name"], ""
+    return "", ""
+
+
 def _follow(mapping: dict, name: str) -> str:
     seen = set()
     while name in mapping and name not in seen:      # 여러 번 바뀐 이름도 끝까지 따라감

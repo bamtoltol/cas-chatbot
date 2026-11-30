@@ -169,6 +169,14 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
   </section>
 
   <section id="tab-docs" class="hide">
+    <div class="card" id="notionCard" style="margin-bottom:16px">
+      <div class="head" style="margin-bottom:8px"><div><h3>노션 기능 매뉴얼</h3>
+        <p class="desc">노션 '저울 기능 매뉴얼'(메뉴·파라미터·기능키·기능 디파인)을 Claude가 묶음 파일로 만들어 주면 여기에 올립니다.
+          사진 주소는 1시간만 유효하니 받자마자 올려 주세요.</p></div>
+        <span style="display:flex;gap:8px;align-items:center"><span class="chip c-gray" id="nState">-</span>
+          <button class="btn primary" id="nUpBtn">노션 묶음 올리기</button><input type="file" id="nFile" accept=".json,application/json" class="hide"></span></div>
+      <div class="kpis" id="nKpis" style="display:flex;gap:18px;flex-wrap:wrap;font-size:13px;color:var(--sub)"></div>
+    </div>
     <div class="docs-layout">
       <nav class="tree" id="tree"></nav>
       <div>
@@ -188,7 +196,7 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
             <div class="full"><label>공개 범위 (이 권한 이상만 답변에 사용)</label>
               <div class="seg" id="role"><button data-v="user">전체 (User 포함)</button><button data-v="partner" class="on">Partner 이상</button><button data-v="rnd">R&amp;D만</button></div></div>
           </div>
-          <div class="actions"><button class="btn primary" id="upBtn">올리기</button></div>
+          <div class="actions"><button class="btn hide" id="reBtn" title="PDF를 다시 올리지 않고 검색용·그림을 새 방식으로 다시 만듭니다">다시 변환</button><button class="btn primary" id="upBtn">올리기</button></div>
         </div>
         <div class="card">
           <div class="head" style="margin-bottom:10px"><div class="crumb" id="crumb">전체 문서</div>
@@ -280,6 +288,8 @@ async function api(path, opt = {}) {
     if (path === '/admin/status') return DEMO_DATA.status;
     if (path === '/admin/documents' && !opt.method) return DEMO_DATA.docs;
     if (path === '/admin/products' && !opt.method) return DEMO_DATA.products;
+    if (path === '/admin/notion' && !opt.method) return {count: 412, by_kind: {'메뉴': 31, '파라미터': 240, '기능키': 96, '기능 디파인': 45}, images: 905, images_missing: 0, searchable: true,
+      last: {at: '2026-11-30 17:20', mode: 'full', added: 412, changed: 0, removed: 0}, status: {state: '완료 (2026-11-30 17:20)'}};
     if (path === '/admin/lists') return opt.method ? {...JSON.parse(opt.body), usage: DEMO_DATA.lists.usage, message: '저장했어요. (미리보기)'} : DEMO_DATA.lists;
     return {ok: true, message: '미리보기에서는 실행되지 않습니다'};
   }
@@ -325,6 +335,7 @@ async function refresh() {
     if (!LISTS) await loadLists();
     const [rt, st, docs] = await Promise.all([api('/admin/router-report'), api('/admin/status'), api('/admin/documents')]);
     renderRouter(rt); renderStatus(st); renderDocs(docs);
+    api('/admin/notion').then(renderNotion).catch(() => {});
   } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
 }
 function renderStatus(s) {
@@ -541,13 +552,13 @@ document.addEventListener('click', e => {
   $('drop').classList.add('hide'); $('fid').value = d.manual_id; $('fid').disabled = true; $('fname').value = d.manual_name;
   $('fproduct').value = d.product; renderModelChips(modelsOf(d)); setRegions(d.region); fillLangs(d.language); $('flang').value = d.language;
   document.querySelectorAll('#role button').forEach(x => x.classList.toggle('on', x.dataset.v === d.min_role));
-  fillDtypes(d.doc_type || 'user'); setDtype(d.doc_type || 'user'); DT_MANUAL = true;
+  fillDtypes(d.doc_type || 'user'); setDtype(d.doc_type || 'user'); DT_MANUAL = true; $('reBtn').classList.remove('hide');
   $('upBtn').textContent = '수정 저장'; $('uploadCard').scrollIntoView({behavior: 'smooth', block: 'start'});
 });
 function resetUploadCard() {
   EDITING = null; $('uploadCard').querySelector('h3').textContent = '문서 올리기'; $('drop').classList.remove('hide');
   $('fid').disabled = false; $('fid').value = ''; $('fname').value = ''; $('upBtn').textContent = '올리기';
-  fillDtypes(); fillLangs(); setRegions('ALL'); DT_MANUAL = false;
+  fillDtypes(); fillLangs(); setRegions('ALL'); DT_MANUAL = false; $('reBtn').classList.add('hide');
 }
 
 // 문서 삭제: 한 번 누르면 '정말 삭제' 로 바뀌고, 3초 안에 다시 누르면 삭제
@@ -569,6 +580,30 @@ $('drop').onclick = () => $('file').click();
 $('drop').ondragover = e => { e.preventDefault(); };
 $('drop').ondrop = e => { e.preventDefault(); $('file').files = e.dataTransfer.files; pick(); };
 $('file').onchange = pick;
+
+// ══ 노션 기능 매뉴얼 묶음 ══════════════════════════
+function renderNotion(n) {
+  if (!n) return;
+  setChip($('nState'), (n.status && n.status.state) || (n.count ? '완료' : '없음'));
+  const last = n.last || {};
+  const kinds = Object.entries(n.by_kind || {}).map(([k, v]) => `${k} ${v}`).join(' · ') || '-';
+  $('nKpis').innerHTML = [
+    `<span>항목 <b style="color:var(--ink)">${n.count || 0}개</b> (${kinds})</span>`,
+    `<span>사진 <b style="color:var(--ink)">${n.images || 0}장</b>${n.images_missing ? ` <span style="color:#b42318">(못 받은 사진 ${n.images_missing})</span>` : ''}</span>`,
+    `<span>마지막 반영 <b style="color:var(--ink)">${last.at || '-'}</b>${last.at ? ` (${last.mode === 'full' ? '전체' : '변경분'} · 추가 ${last.added} · 수정 ${last.changed} · 삭제 ${last.removed})` : ''}</span>`,
+    n.count && !n.searchable ? '<span style="color:#b54708">키워드 검색만 (임베딩 실패)</span>' : ''].join('');
+}
+$('nUpBtn').onclick = () => $('nFile').click();
+$('nFile').onchange = async () => {
+  const f = $('nFile').files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('file', f);
+  try {
+    const j = await api('/admin/notion', {method: 'POST', body: fd});
+    banner(j.message || '노션 묶음을 가져오는 중입니다.');
+    setTimeout(() => api('/admin/notion').then(renderNotion), 1500);
+  } catch (err) { if (err.message !== '401') banner(err.message, 'err'); }
+  $('nFile').value = '';
+};
 
 // ══ 목록 설정: 문서 유형 · 지역 · 언어 ══════════════════════════
 const COUNTRIES = ["Afghanistan","Albania","Algeria","Andorra","Angola","Argentina","Armenia","Australia","Austria","Azerbaijan", "Bahamas","Bahrain","Bangladesh","Barbados","Belarus","Belgium","Belize","Benin","Bhutan","Bolivia", "Bosnia and Herzegovina","Botswana","Brazil","Brunei","Bulgaria","Burkina Faso","Burundi","Cambodia","Cameroon","Canada", "Cape Verde","Central African Republic","Chad","Chile","China","Colombia","Comoros","Congo","Costa Rica","Croatia", "Cuba","Cyprus","Czech Republic","Democratic Republic of the Congo","Denmark","Djibouti","Dominican Republic","Ecuador","Egypt","El Salvador", "Estonia","Eswatini","Ethiopia","Fiji","Finland","France","Gabon","Gambia","Georgia","Germany", "Ghana","Greece","Guatemala","Guinea","Haiti","Honduras","Hong Kong","Hungary","Iceland","India", "Indonesia","Iran","Iraq","Ireland","Israel","Italy","Ivory Coast","Jamaica","Japan","Jordan", "Kazakhstan","Kenya","Kuwait","Kyrgyzstan","Laos","Latvia","Lebanon","Libya","Lithuania","Luxembourg", "Macau","Madagascar","Malawi","Malaysia","Maldives","Mali","Malta","Mauritania","Mauritius","Mexico", "Moldova","Monaco","Mongolia","Montenegro","Morocco","Mozambique","Myanmar","Namibia","Nepal","Netherlands", "New Zealand","Nicaragua","Niger","Nigeria","North Macedonia","Norway","Oman","Pakistan","Panama","Papua New Guinea", "Paraguay","Peru","Philippines","Poland","Portugal","Qatar","Romania","Russia","Rwanda","Saudi Arabia", "Senegal","Serbia","Singapore","Slovakia","Slovenia","Somalia","South Africa","South Korea","Spain","Sri Lanka", "Sudan","Sweden","Switzerland","Syria","Taiwan","Tajikistan","Tanzania","Thailand","Togo","Trinidad and Tobago", "Tunisia","Turkey","Turkmenistan","Uganda","Ukraine","United Arab Emirates","United Kingdom","United States","Uruguay","Uzbekistan", "Venezuela","Vietnam","Yemen","Zambia","Zimbabwe",];
@@ -736,6 +771,13 @@ function pick() {
   if (!$('fname').value.trim() || $('fname').value === AUTO_NAME) $('fname').value = AUTO_NAME = base;
   if (!DT_MANUAL) setDtype(/ecr|protocol|프로토콜/i.test(f.name) ? protoTypeId() : firstTypeId());
 }
+$('reBtn').onclick = async () => {
+  if (!EDITING) return;
+  try {
+    const j = await api('/admin/documents/' + EDITING, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({rebuild: true})});
+    banner(j.message || '다시 변환을 시작했어요.'); $('uploadCard').classList.add('hide'); resetUploadCard(); refresh();
+  } catch (err) { if (err.message !== '401') banner(err.message, 'err'); }
+};
 $('upBtn').onclick = async () => {
   if (EDITING) {
     const body = {manual_name: $('fname').value.trim(), product: $('fproduct').value, region: getRegions(), language: $('flang').value,

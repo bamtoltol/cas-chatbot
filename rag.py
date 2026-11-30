@@ -31,6 +31,7 @@ KOREA_NAMES = {"south korea", "korea", "kr", "대한민국", "한국", "republic
 from gemini_client import generate, get_client  # 재시도 + 대체 모델 기능 포함
 from figures import load_figures                 # 매뉴얼 그림(화면/사진) 위치 정보
 import storage
+import notion_kb
 from intent_model import classify                # 문의 분류 모델 (유형·긴급도, 서버에서 직접 실행)
 from routing import ai_predict, route                        # AI 티켓 이관 판단 (이관 여부·담당 팀·우선순위)
 
@@ -95,12 +96,13 @@ def select_manuals(product: str, country: str, model: str = "", role: str = "use
         for i, row in enumerate(storage.catalog_rows()):
             if ROLE_LEVEL.get(normalize_role(row.get("min_role") or "user"), 0) > level:
                 continue
-            if row["product"] not in ("*", "") and P.current_product(row["product"]).lower() != prod_now:
+            # 제품군·모델·국가가 비어 있으면(모델 선택 없이 묻는 R&D) 그 조건은 따지지 않음
+            if prod_now and row["product"] not in ("*", "") and P.current_product(row["product"]).lower() != prod_now:
                 continue
-            if not lists.doc_in_region(row["region"], region):
+            if (country or "").strip() and not lists.doc_in_region(row["region"], region):
                 continue
             models = [P.current_model(row["product"], m).upper() for m in row["models"].split(";") if m.strip()]
-            if models and model_key not in models:
+            if model_key and models and model_key not in models:
                 continue
             row = dict(row, _offset=i * PAGE_OFFSET)
             if (storage.index_dir(row["manual_id"]) / f"{row['manual_id']}.json").exists():
@@ -240,10 +242,18 @@ def rewrite_query(question: str, manual_id: str) -> str:
         return ""
 
 
+_embed_cache = {}
+
+
 def embed_query(query: str):
-    res = get_client().models.embed_content(model=EMBED_MODEL, contents=[query])
-    v = np.array(res.embeddings[0].values, dtype=np.float32)
-    return v / (np.linalg.norm(v) + 1e-9)
+    """같은 질문은 한 번만 임베딩 (문서 여러 개를 검색해도 API 호출 1번 → 분당 호출 한도 절약)"""
+    if query not in _embed_cache:
+        res = get_client().models.embed_content(model=EMBED_MODEL, contents=[query])
+        v = np.array(res.embeddings[0].values, dtype=np.float32)
+        if len(_embed_cache) > 200:
+            _embed_cache.clear()
+        _embed_cache[query] = v / (np.linalg.norm(v) + 1e-9)
+    return _embed_cache[query]
 
 
 def search(manual_id: str, query: str, top_k: int = TOP_K,
@@ -293,6 +303,11 @@ class GeminiAnswer(BaseModel):
     used_pages: list[int]  # 답변 근거로 사용한 발췌의 '문서 페이지' 번호
 
 
+DEFINE_MSG = ("이 기능은 특정 펌웨어(디파인)에서만 동작하는 기능이라 R&D 확인이 필요합니다.\n"
+              "기술문의를 접수해 주시면 담당 부서에서 확인 후 안내드리겠습니다.")
+RESTRICTED_MSG = ("문의하신 내용은 상위 권한 전용 문서에 있어 현재 계정으로는 안내가 어렵습니다.\n"
+                  "기술문의를 접수해 주시면 담당 부서에서 확인 후 안내드리겠습니다.")
+
 SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
 규칙:
 1. 반드시 [문서 발췌] 안의 내용만 근거로 답한다. 발췌에 없는 메뉴코드, 수치, 절차를 지어내지 않는다.
@@ -321,13 +336,33 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
     **④ 데이터 형식**: 요청·응답 순서(ENQ, ACK 등)와 데이터 구성(Prefix, Weight, Subfix, BCC 등)을 짧게.
     마지막 줄에 근거 쪽의 그림(쪽 전체 도식) {{그림:ID}} 를 단독 줄로 넣는다.
 12. [그림 목록]에 "쪽 전체 그림(슬라이드)"이 있는 발췌로 답할 때는, 근거로 쓴 슬라이드 내용을 정리한 뒤 그 슬라이드 그림 {{그림:ID}} 를 단독 줄로 넣는다.
-"""
+13. [권한 제한 문서]가 '있음'이고 [문서 발췌]만으로 질문에 답할 수 없으면, 추측하거나 일반 지식으로 답하지 말고
+    "@RESTRICTED@" 라고 안내한 뒤 found=false, escalate=true, escalate_reason="상위 권한 전용 문서에만 있는 내용" 으로 한다.
+    권한 제한 문서의 내용·제목은 언급하지 않는다. 발췌로 답할 수 있으면 이 규칙은 무시한다.
+14. [기능 매뉴얼(노션)] 발췌로 답할 때는 아래 소제목을 쓴다.
+    같은 메뉴(메뉴코드)의 사용자 매뉴얼 발췌도 있으면 **① 메뉴 설명**(사용자 매뉴얼 내용)을 먼저,
+    그다음 **② 실제 설정·테스트 방법**(노션의 사용 전 설정·기능 사용 방법을 번호 단계로, 단계마다 맞는 {{그림:ID}}),
+    노션에 참고 사항이 있으면 **③ 참고 사항**. 사용자 매뉴얼 발췌가 없으면 ②, ③만 쓴다.
+    발췌 머리말의 '먼저 필요한 설정'(예: M1261)은 화면에 따로 접힘 칸으로 보여지므로,
+    답변 첫 줄에 "먼저 M1261 설정이 필요합니다 (아래 '먼저 필요한 설정' 참고)" 한 문장만 쓰고 그 절차는 반복하지 않는다.
+15. [디파인 기능 안내]가 '있음'이고 질문이 그 기능에 대한 것이며 다른 발췌로 답할 수 없으면,
+    기능 내용은 설명하지 말고 "@DEFINE@" 라고 안내한 뒤 found=false, escalate=true,
+    escalate_reason="디파인 기능(R&D 확인 필요)" 으로 한다.
+16. 발췌에 "[디파인 기능]" 줄이 있고 문의자 권한이 R&D 이면, 답변 첫 줄에 그 줄의 문장
+    ("이 기능은 특정 디파인(…)을 사용하는 기능입니다.")을 그대로 쓴다.
+""".replace("@RESTRICTED@", RESTRICTED_MSG.replace("\n", " ")).replace("@DEFINE@", DEFINE_MSG.replace("\n", " "))
 
 
 def generate_answer(question: str, ctx: dict, hits: list):
     from google.genai import types
 
     def fig_list(h):
+        if h.get("doc_type") == "notion":
+            ims = [im for im in h["notion"].get("images", []) if im.get("saved")]
+            if not ims:
+                return "[그림 목록] 없음"
+            return "[그림 목록]\n" + "\n".join(
+                f"- {h['gpage']}-{im['n']}: 주변 설명: {im.get('context') or im.get('caption') or '(없음)'}" for im in ims)
         items = load_figures(h["manual_id"]).get(str(h["page"]), [])
         if not items:
             return "[그림 목록] 없음"
@@ -338,17 +373,20 @@ def generate_answer(question: str, ctx: dict, hits: list):
             f"- {h['gpage']}-{f['id'].split('-')[1]}: 위에서 {i}번째 그림 / 주변 설명: {f['context'] or '(없음)'}"
             for i, f in enumerate(items, 1))
 
-    excerpts = "\n\n".join(
-        f"--- [{h['manual_name']}{' / 프로토콜 문서' if h.get('doc_type') == 'protocol' else ''}"
-        f" / 문서 페이지 {h['gpage']} / 매뉴얼 표기 {h['printed_page']}쪽] ---\n"
-        f"{h['text'][:3500]}\n{fig_list(h)}"
-        for h in hits
-    )
+    def head(h):
+        if h.get("doc_type") == "notion":
+            return f"--- [기능 매뉴얼(노션) / {h['title']} / 문서 페이지 {h['gpage']}] ---\n"
+        return (f"--- [{h['manual_name']}{' / 프로토콜 문서' if h.get('doc_type') == 'protocol' else ''}"
+                f" / 문서 페이지 {h['gpage']} / 매뉴얼 표기 {h['printed_page'] or h['page']}쪽] ---\n")
+
+    excerpts = "\n\n".join(f"{head(h)}{h['text'][:3500]}\n{fig_list(h)}" for h in hits)
     prompt = f"""[문의 제품 정보]
 제품군: {ctx.get('product')} / 모델: {ctx.get('model')} / 국가: {ctx.get('country')}
 펌웨어: {ctx.get('firmware')} / 리비전: {ctx.get('revision')} / 문의자 권한: {ROLE_LABEL[ctx['role']]}
 문의 분류(참고): {ctx.get('category')} / 긴급도 {ctx.get('urgency')}
 첨부 사진 분석(이미지 AI 결과): {ctx.get('photos') or '없음'}
+[권한 제한 문서]: {ctx.get('restricted') or '없음'}
+[디파인 기능 안내]: {ctx.get('define') or '없음'}
 
 [문의 내용]
 {question}
@@ -468,6 +506,102 @@ def photo_note(photos: list) -> str:
     return "\n".join(lines)
 
 
+# ── 노션 기능 매뉴얼 ────────────────────────────
+def notion_pools(product, model, country, role):
+    """모델·지역에 맞는 노션 항목을 권한별로 나눔: normal(답변에 사용) / define(디파인, R&D 아님) / restricted(권한 밖)"""
+    entries, _ = notion_kb.load()
+    region = country_to_region(country)
+    out = {"normal": [], "define": [], "restricted": []}
+    for i, e in enumerate(entries):
+        if not notion_kb.applies(e, product, model, country, region):
+            continue
+        if not notion_kb.role_ok(e, role):
+            out["restricted"].append((i, e))
+        elif e.get("is_define") and role != "rnd":
+            out["define"].append((i, e))
+        else:
+            out["normal"].append((i, e))
+    return out
+
+
+def notion_hit(i, e, score, role):
+    text = notion_kb.entry_text(e)
+    if e.get("is_define") and role == "rnd":
+        text = f"[디파인 기능] 이 기능은 특정 디파인({e.get('define') or '전용 펌웨어'})을 사용하는 기능입니다.\n" + text
+    title = f"{notion_kb.KIND_LABEL.get(e['kind'], '')} {e.get('code', '')} {e.get('title', '')}".strip()
+    return dict(page=i + 1, gpage=notion_kb.OFFSET + i + 1, printed_page=e.get("code") or "", title=title,
+                text=text, score=round(score, 3), manual_id=notion_kb.MANUAL_ID, manual_name=notion_kb.MANUAL_NAME,
+                doc_type="notion", is_toc=False, notion=e)
+
+
+def add_notion_hits(hits, notion, question, query, role, ctx):
+    """노션 검색 결과(최대 2개)를 붙이고, 디파인·권한 밖 항목이 더 잘 맞으면 그 사실만 ctx 에 표시"""
+    s = lambda pool, k: notion_kb.search(query, question, pool, k, keyword_score, embed_query)
+    found = [x for x in s(notion["normal"], 2) if x[3]]          # 관련 있는 것만
+    codes = notion_kb.codes_in(question)
+    add = [notion_hit(i, e, sc, role) for i, e, sc, _ in found]
+    best = max([sc for _, _, sc, _ in found] + [0])
+    ctx.setdefault("define", "")
+    d = [x for x in s(notion["define"], 1) if x[3]]
+    if d and (not found or (d[0][1].get("code") or "").upper() in codes or d[0][2] >= best):
+        e = d[0][1]
+        ctx["define"] = f"있음 ({notion_kb.KIND_LABEL.get(e['kind'], '')} {e.get('code', '')} {e.get('title', '')})"
+    r = [x for x in s(notion["restricted"], 1) if x[3]]
+    if r and not ctx.get("restricted") and (not found or (r[0][1].get("code") or "").upper() in codes or r[0][2] >= best):
+        ctx["restricted"] = "있음 (상위 권한 전용 기능 매뉴얼에서 관련 내용 검색됨)"
+    if add:   # 메뉴코드를 콕 집은 질문이면 노션 항목을 맨 앞에
+        front = [h for h in add if (h["notion"].get("code") or "").upper() in codes]
+        rest = [h for h in add if h not in front]
+        hits = front + hits[:max(2, TOP_K - len(add))] + rest
+    return hits
+
+
+def notion_prereqs(notion_hits, notion, role, manuals):
+    """답변에 쓴 노션 항목의 '먼저 필요한 설정' → 화면의 접힘 칸 데이터 (노션 원문 그대로, AI 가 쓰지 않음)"""
+    out, seen = [], {(h["notion"].get("code") or "").upper() for h in notion_hits}
+    allowed = {id(e): k for k in ("normal", "define", "restricted") for _, e in notion[k]}
+    for h in notion_hits:
+        for code in h["notion"].get("prereq") or []:
+            code = code.upper()
+            if code in seen or len(out) >= 3:
+                continue
+            seen.add(code)
+            item = {"code": code, "title": "", "body": "", "figures": [], "status": "missing"}
+            cands = [(i, e) for i, e in notion_kb.by_code(code) if id(e) in allowed]
+            if cands:
+                i, e = cands[0]
+                kind = allowed[id(e)]
+                item["title"] = e.get("title", "")
+                if kind == "restricted":
+                    item.update(status="restricted", body=RESTRICTED_MSG)
+                elif kind == "define":
+                    item.update(status="define", body=DEFINE_MSG)
+                else:
+                    body = "\n\n".join(x for x in (notion_kb.section(e, "사용 전 설정"), notion_kb.section(e, "사용 방법")) if x.strip())
+                    gp = notion_kb.OFFSET + i + 1
+                    figs = []
+                    for im in e.get("images", []):
+                        mark = f"[[사진:{im['n']}]]"
+                        if im.get("saved") and mark in body:
+                            gid = f"{gp}-{im['n']}"
+                            body = body.replace(mark, "\n{{그림:%s}}\n" % gid)
+                            figs.append({"id": gid, "manual_id": notion_kb.MANUAL_ID,
+                                         "local_id": f"{e['id']}_{im['n']}", "caption": im.get("caption", "")})
+                    body = re.sub(r"\[\[사진:\d+\]\]", "", body)
+                    if e.get("is_define") and role == "rnd":
+                        body = f"이 기능은 특정 디파인({e.get('define') or '전용 펌웨어'})을 사용하는 기능입니다.\n\n" + body
+                    item.update(status="ok", body=normalize_layout(body), figures=figs)
+            else:      # 노션에 없거나 제외된 항목 → 사용자 매뉴얼 목차 이름만
+                for m in manuals:
+                    t = next((x["name"] for x in toc_entries(m["manual_id"]) if "M" + x["code"] == code), "")
+                    if t:
+                        item["title"] = t
+                        break
+                item["body"] = f"{code} 설정이 먼저 필요합니다."
+            out.append(item)
+    return out
+
+
 def add_protocol_pages(hits: list, manuals: list, question: str) -> list:
     """프로토콜 문서: 질문의 타입 번호 쪽을 맨 앞에 넣고, 프로토콜 쪽이 있으면 '저울 설정 방법' 쪽도 함께 넣음"""
     from protocol import question_types
@@ -512,31 +646,60 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     t0 = time.time()
     role = normalize_role(role)
     question = (question or "").strip() or "첨부한 사진의 문제를 확인해 주세요"
+    # 모델을 고르지 않은 문의(R&D): 질문에 적힌 제품·모델명으로 찾음. 못 찾으면 볼 수 있는 문서 전체에서 검색
+    detected = None
+    if not (model or "").strip():
+        import products as P
+        dp, dm = P.detect(question)
+        if dp or dm:
+            detected = {"product": dp, "model": dm}
+            product, model = dp or product, dm
+        elif not (product or "").strip() or role == "rnd":
+            product = ""
     ai = ai_predict(question)              # ⓪ 이관 AI(e5+로지스틱 회귀): 유형·긴급도·이관·담당 팀
     intent = ({k: ai[k] for k in ("category", "category_conf", "urgency")} if ai
               else classify(question))     #    (학습 전이면 나이브 베이즈 분류 모델)
     ctx = dict(product=product, model=model, country=country, firmware=firmware,
                revision=revision, role=role, **intent)
-    base = {"role": ROLE_LABEL[role], **intent}
+    base = {"role": ROLE_LABEL[role], **intent, "detected": detected}
 
     manuals = select_manuals(product, country, model, role)
-    if not manuals:
-        # 볼 수 있는 문서가 없는 조합 → Gemini 호출 없이 바로 기술문의 접수 안내
-        region = "국내(KOR)" if country_to_region(country) == "KR" else "해외(UN)"
+    # 같은 제품·지역 문서 중 '권한이 더 높아야 볼 수 있는' 문서 (내용은 보여주지 않고, 있다는 사실만 안내 → 기술문의)
+    visible_ids = {m["manual_id"] for m in manuals}
+    restricted = [] if role == "rnd" else [m for m in select_manuals(product, country, model, "rnd")
+                                           if m["manual_id"] not in visible_ids]
+    notion = notion_pools(product, model, country, role)
+    has_notion = any(notion[k] for k in ("normal", "define", "restricted"))
+    if not manuals and restricted and not has_notion:
+        reason = "상위 권한 전용 문서에만 있는 내용"
         return {
             **base,
-            "answer": f"현재 **{product} {model} / {region}** 매뉴얼이 등록되어 있지 않아 자동 안내가 어렵습니다.\n"
-                      f"기술문의를 접수해 주시면 담당자가 확인 후 답변드리겠습니다.",
+            "answer": RESTRICTED_MSG,
+            "found": False, "escalate": True, "escalate_reason": reason,
+            **route(intent, False, True, reason, ai=ai),
+            "manual": None, "manual_id": None, "documents": [], "figures": [], "sources": [],
+            "restricted": True, "elapsed_ms": int((time.time() - t0) * 1000),
+        }
+    if not manuals and not has_notion:
+        # 볼 수 있는 문서가 없는 조합 → Gemini 호출 없이 바로 기술문의 접수 안내
+        import lists
+        region = next((r["name"] for r in lists.load()["regions"] if r["id"] == country_to_region(country)), "")
+        what = " ".join(x for x in (product, model) if x) or "선택한 제품"
+        msg = (f"현재 **{what}{' / ' + region if (country or '').strip() else ''}** 문서가 등록되어 있지 않아 자동 안내가 어렵습니다.\n"
+               f"기술문의를 접수해 주시면 담당자가 확인 후 답변드리겠습니다.")
+        return {
+            **base,
+            "answer": msg,
             "found": False, "escalate": True, "escalate_reason": "해당 모델/지역의 매뉴얼 미등록",
             **route(intent, False, True, "해당 모델/지역의 매뉴얼 미등록", ai=ai),
             "manual": None, "manual_id": None, "documents": [], "figures": [], "sources": [],
             "elapsed_ms": int((time.time() - t0) * 1000),
         }
 
-    primary = manuals[0]
+    primary = manuals[0] if manuals else {"manual_id": None, "manual_name": "기능 매뉴얼(노션)"}
     photos = analyze_photos(images, manuals)            # 사진 → 종류·글자·같은 장면 (이미지 AI)
     photo_hint = " ".join(p["search_hint"] for p in photos)
-    rewritten = rewrite_query((question + " " + photo_hint).strip(), primary["manual_id"])
+    rewritten = rewrite_query((question + " " + photo_hint).strip(), primary["manual_id"]) if manuals else ""
     hits = search_manuals(manuals, (question + " " + photo_hint + " " + rewritten).strip())
 
     # 사진과 '같은 장면'인 매뉴얼 페이지는 검색 결과에 꼭 포함
@@ -552,6 +715,13 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                 seen.add(mt["gpage"])
     hits = hits[:TOP_K + 2]
     hits = add_protocol_pages(hits, manuals, question)
+    hits = add_notion_hits(hits, notion, question, (question + " " + rewritten).strip(), role, ctx)
+    ctx["restricted"] = ""
+    if restricted:    # 권한 밖 문서가 보이는 문서보다 질문에 더 가까우면 '있다'는 사실만 Gemini 에 알림
+        r_hits = search_manuals(restricted, (question + " " + rewritten).strip(), top_k=2)
+        best_vis = max((h["score"] for h in hits if h["score"] < 9), default=0)
+        if r_hits and r_hits[0]["score"] >= best_vis - 0.05:
+            ctx["restricted"] = f"있음 (상위 권한 전용 문서 {len(restricted)}개에서 관련 내용 검색됨)"
     ctx["photos"] = photo_note(photos)
     result, used_model = generate_answer(question, ctx, hits)
 
@@ -561,6 +731,15 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     # 검색된 페이지의 그림만 후보 (전역 ID = 문서페이지-번호)
     fig_map = {}
     for h in hits:
+        if h.get("doc_type") == "notion":
+            for im in h["notion"].get("images", []):
+                if im.get("saved"):
+                    gid = f"{h['gpage']}-{im['n']}"
+                    fig_map[gid] = {"id": gid, "page": h["gpage"], "manual_id": h["manual_id"],
+                                    "local_id": f"{h['notion']['id']}_{im['n']}",
+                                    "context": im.get("context") or im.get("caption") or "", "full": False,
+                                    "caption": im.get("caption", "")}
+            continue
         for f in load_figures(h["manual_id"]).get(str(h["page"]), []):
             gid = f"{h['gpage']}-{f['id'].split('-')[1]}"
             fig_map[gid] = {"id": gid, "page": h["gpage"], "manual_id": h["manual_id"],
@@ -588,8 +767,12 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     answer_text = re.sub(r"\n[ \t]*\n[ \t]*\n+", "\n\n", answer_text).strip()
     board_user = role == "user" and any(p["type"] == "board" for p in photos)
 
+    prerequisites = notion_prereqs([h for h in hits if h.get("doc_type") == "notion" and h["gpage"] in used_pages],
+                                   notion, role, manuals)
     sources = [
-        {"page": h["page"], "gpage": h["gpage"], "printed_page": h["printed_page"], "title": h["title"],
+        {"page": h["page"], "gpage": h["gpage"], "code": (h.get("notion") or {}).get("code"),
+         "printed_page": h["printed_page"] or h["page"],   # 인쇄 쪽 번호를 못 읽은 문서(프로토콜·슬라이드)는 PDF 쪽 번호
+         "title": h["title"],
          "manual_id": h["manual_id"], "manual": h["manual_name"], "score": h["score"], "snippet": h["text"][:200]}
         for h in hits if h["gpage"] in used_pages
     ]
@@ -597,6 +780,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         **base,
         "answer": answer_text,
         "figures": [fig_map[fid] for fid in figures_used],
+        "prerequisites": prerequisites,
         "found": result.found,
         "escalate": result.escalate,
         "escalate_reason": result.escalate_reason,
@@ -604,7 +788,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                 result.escalate_reason or ("메인보드·내부 사진: 기술자 점검 필요" if board_user else ""), ai=ai),
         "photo_analysis": [{k: p[k] for k in ("type", "name", "conf", "text", "matches")} for p in photos],
         "manual": " / ".join(dict.fromkeys(s["manual"] for s in sources)) or primary["manual_name"],
-        "manual_id": primary["manual_id"],
+        "manual_id": primary["manual_id"] or notion_kb.MANUAL_ID,
         "documents": [m["manual_name"] for m in manuals],
         "sources": sources,
         "retrieved_pages": [h["gpage"] for h in hits],

@@ -10,7 +10,9 @@ from pydantic import BaseModel
 
 from figures import figure_image
 from page_images import page_image
+import re
 import storage
+import notion_kb
 from admin import router as admin_router
 from auth import resolve_role
 from rag import answer
@@ -19,14 +21,20 @@ app = FastAPI(title="CAS 기술지원 챗봇 API")
 app.include_router(admin_router)     # /admin : 내부 문서 업로드 (관리자 비밀번호 필요)
 
 
+def _private(manual_id: str) -> bool:
+    return manual_id == notion_kb.MANUAL_ID or storage.is_private(manual_id)    # 노션 기능 매뉴얼은 항상 내부 문서
+
+
 def img_url(base: str, kind: str, manual_id: str, item) -> str:
     """이미지 주소. 내부 문서는 볼 권한이 확인된 응답에만 서명(1시간 유효)을 붙여 줌"""
+    if manual_id == notion_kb.MANUAL_ID:
+        kind = "notion-image"
     path = f"/{kind}/{manual_id}/{item}"
-    return base + path + (("?" + storage.sign(path)) if storage.is_private(manual_id) else "")
+    return base + path + (("?" + storage.sign(path)) if _private(manual_id) else "")
 
 
 def guard(kind: str, manual_id: str, item, exp, sig):
-    if storage.is_private(manual_id) and not storage.verify(f"/{kind}/{manual_id}/{item}", exp, sig):
+    if _private(manual_id) and not storage.verify(f"/{kind}/{manual_id}/{item}", exp, sig):
         raise HTTPException(status_code=403, detail="볼 수 있는 권한이 없는 문서입니다.")
 
 # Lovable(다른 주소의 웹페이지)에서 이 API를 호출할 수 있도록 허용
@@ -73,9 +81,20 @@ def chat(req: ChatRequest, request: Request, authorization: str | None = Header(
     if request.headers.get("x-forwarded-proto") == "https":   # Railway 등 배포 환경
         base = base.replace("http://", "https://", 1)
     for s in result.get("sources", []):
+        if s["manual_id"] == notion_kb.MANUAL_ID:      # 노션 항목: 근거 '쪽' 그림 대신 첫 사진
+            e = notion_kb.load()[0][s["page"] - 1]
+            first = next((im for im in e.get("images", []) if im.get("saved")), None)
+            s["image_url"] = img_url(base, "notion-image", s["manual_id"], f"{e['id']}_{first['n']}") if first else None
+            continue
         s["image_url"] = img_url(base, "page-image", s["manual_id"], s["page"])
+    for pr in result.get("prerequisites", []):       # '먼저 필요한 설정' 접힘 칸의 사진
+        for f in pr.get("figures", []):
+            f["image_url"] = img_url(base, "notion-image", f["manual_id"], f["local_id"])
     # 응답을 보내기 전에 그림 파일을 미리 만들어 둠 (화면이 요청하는 즉시 표시되도록)
     for f in result.get("figures", []):
+        if f["manual_id"] == notion_kb.MANUAL_ID:
+            f["image_url"] = img_url(base, "notion-image", f["manual_id"], f["local_id"])
+            continue
         try:
             figure_image(f["manual_id"], f["local_id"])
         except Exception as e:
@@ -138,6 +157,17 @@ def get_figure_image(manual_id: str, fig_id: str, exp: int | None = None, sig: s
         return FileResponse(figure_image(manual_id, fig_id), media_type="image/png")
     except (FileNotFoundError, ValueError) as e:
         raise HTTPException(status_code=404, detail=str(e))
+
+
+@app.get("/notion-image/{manual_id}/{item}")
+def get_notion_image(manual_id: str, item: str, exp: int | None = None, sig: str | None = None):
+    """노션 기능 매뉴얼 사진 (서명 필수)"""
+    guard("notion-image", manual_id, item, exp, sig)
+    m = re.fullmatch(r"([0-9a-f-]{32,36})_(\d{1,3})", item)
+    path = notion_kb.image_path(m.group(1), int(m.group(2))) if m and manual_id == notion_kb.MANUAL_ID else None
+    if not (path and path.exists()):
+        raise HTTPException(status_code=404, detail="사진 없음")
+    return FileResponse(path, media_type="image/png")
 
 
 @app.get("/page-image/{manual_id}/{page}")

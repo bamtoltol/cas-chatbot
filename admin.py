@@ -284,6 +284,34 @@ def save_products(body: ProductsBody, x_admin_token: str | None = Header(default
     return r
 
 
+# ── 노션 기능 매뉴얼 묶음 ─────────────────────
+@router.get("/admin/notion")
+def notion_status(x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import notion_kb
+    return notion_kb.summary()
+
+
+@router.post("/admin/notion")
+async def notion_upload(file: UploadFile = File(...), x_admin_token: str | None = Header(default=None)):
+    """Claude 가 노션에서 만든 묶음(JSON)을 올림 → 백그라운드로 합치기·사진 내려받기·검색 변환"""
+    _check(x_admin_token)
+    import notion_kb
+    if not storage.PRIVATE_DIR:
+        raise HTTPException(400, "PRIVATE_DIR(Railway Volume)이 없어 저장할 수 없습니다.")
+    if notion_kb._lock.locked():
+        raise HTTPException(409, "이전 노션 묶음을 처리하는 중입니다. 잠시 후 다시 올려 주세요.")
+    try:
+        bundle = json.loads((await file.read()).decode("utf-8"))
+        entries = notion_kb.validate(bundle)
+    except (ValueError, UnicodeDecodeError) as e:
+        raise HTTPException(400, f"노션 묶음 파일을 읽을 수 없습니다: {e}")
+    threading.Thread(target=notion_kb.import_bundle, args=(bundle,), daemon=True).start()
+    n_img = sum(len(e.get("images", [])) for e in entries)
+    return {"ok": True, "message": f"노션 묶음({'전체' if bundle['mode'] == 'full' else '변경분'}) 항목 {len(entries)}개 · 사진 {n_img}장 "
+                                   f"가져오는 중입니다. 사진 주소는 1시간만 유효해서 지금 바로 내려받습니다."}
+
+
 # ── 목록 설정: 문서 유형 · 지역 · 언어 ─────────
 def _list_usage():
     """항목별 문서 수 (공개 + 내부). 지역 칸은 'KR;JP' 처럼 여러 개일 수 있음"""
@@ -331,6 +359,7 @@ class DocPatch(BaseModel):
     language: str | None = None
     min_role: str | None = None
     doc_type: str | None = None
+    rebuild: bool | None = None      # True 면 PDF 를 다시 올리지 않고 검색용·그림만 다시 변환
 
 
 @router.patch("/admin/documents/{manual_id}")
@@ -341,7 +370,8 @@ def patch_doc(manual_id: str, body: DocPatch, x_admin_token: str | None = Header
     if not row:
         raise HTTPException(404, "내부 문서만 수정할 수 있습니다.")
     old_type = row.get("doc_type") or "user"
-    for k, v in body.model_dump(exclude_none=True).items():
+    rebuild = bool(body.rebuild)
+    for k, v in body.model_dump(exclude_none=True, exclude={"rebuild"}).items():
         row[k] = v.strip() if isinstance(v, str) else v
     if row.get("min_role") not in ("user", "partner", "rnd"):
         raise HTTPException(400, "공개 범위 값이 올바르지 않습니다.")
@@ -349,8 +379,8 @@ def patch_doc(manual_id: str, body: DocPatch, x_admin_token: str | None = Header
         raise HTTPException(400, "문서 유형 값이 올바르지 않습니다.")
     _write_catalog(rows)
     _clear_caches(manual_id)
-    if lists.doc_mode(row.get("doc_type")) != lists.doc_mode(old_type):   # 답변 방식이 바뀌면 다시 변환
-        STATUS[manual_id] = "대기 중 (문서 유형 변경)"
+    if rebuild or lists.doc_mode(row.get("doc_type")) != lists.doc_mode(old_type):   # 답변 방식이 바뀌면 다시 변환
+        STATUS[manual_id] = "대기 중 (다시 변환)"
         threading.Thread(target=_build, args=(manual_id,), daemon=True).start()
-        return {"ok": True, "message": f"{row['manual_name']} 정보를 수정했어요. 문서 유형이 바뀌어 다시 변환합니다(몇 분)."}
+        return {"ok": True, "message": f"{row['manual_name']} 다시 변환을 시작했어요(몇 분)."}
     return {"ok": True, "message": f"{row['manual_name']} 정보를 수정했어요."}
