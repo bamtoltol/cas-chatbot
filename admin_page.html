@@ -516,7 +516,21 @@ $('drop').onclick = () => $('file').click();
 $('drop').ondragover = e => { e.preventDefault(); };
 $('drop').ondrop = e => { e.preventDefault(); $('file').files = e.dataTransfer.files; pick(); };
 $('file').onchange = pick;
-function pick() { const f = $('file').files[0]; $('drop').classList.toggle('has', !!f); $('dropName').textContent = f ? `${f.name} · ${(f.size / 1048576).toFixed(1)}MB` : '선택된 파일 없음'; }
+// 파일명으로 문서 ID·이름 자동 입력 (직접 고친 값은 덮어쓰지 않음)
+let AUTO_ID = '', AUTO_NAME = '';
+function idFromName(base) {
+  let id = base.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40).replace(/_+$/, '');
+  if (id.length < 3) id = 'DOC_' + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '_' + Date.now().toString(36).slice(-4);
+  return id;
+}
+function pick() {
+  const f = $('file').files[0]; $('drop').classList.toggle('has', !!f);
+  $('dropName').textContent = f ? `${f.name} · ${(f.size / 1048576).toFixed(1)}MB` : '선택된 파일 없음';
+  if (!f || EDITING) return;
+  const base = f.name.replace(/\.pdf$/i, '').trim();
+  if (!$('fid').value.trim() || $('fid').value === AUTO_ID) $('fid').value = AUTO_ID = idFromName(base);
+  if (!$('fname').value.trim() || $('fname').value === AUTO_NAME) $('fname').value = AUTO_NAME = base;
+}
 $('upBtn').onclick = async () => {
   if (EDITING) {
     const body = {manual_name: $('fname').value.trim(), product: $('fproduct').value, region: $('fregion').value, language: $('flang').value,
