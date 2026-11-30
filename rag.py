@@ -602,6 +602,31 @@ def notion_prereqs(notion_hits, notion, role, manuals):
     return out
 
 
+REL_KW = 0.5                                        # 질문 단어의 절반 이상이 한 쪽에 있으면 관련 있음
+REL_SEM = float(os.getenv("REL_SEM_MIN", "0.75"))   # 또는 의미 유사도(코사인)가 이 이상
+
+
+def relevance(manuals: list, question: str):
+    """문서들 중 질문과 가장 가까운 쪽의 (키워드 일치 비율, 의미 유사도) — 문서별로 정규화하지 않은 '절대값'"""
+    best_kw, best_sem, qv = 0.0, 0.0, None
+    for m in manuals:
+        pages, vecs = load_index(m["manual_id"])
+        for p in pages:
+            if not p.get("is_toc") and len(p["text"]) >= 30:
+                best_kw = max(best_kw, keyword_score(question, p["text"]))
+        if vecs is not None:
+            try:
+                qv = embed_query(question) if qv is None else qv
+                best_sem = max(best_sem, float((vecs @ qv).max()))
+            except Exception as e:
+                print(f"⚠ 관련도 계산(임베딩) 실패: {e}")
+    return best_kw, best_sem
+
+
+def is_relevant(rel) -> bool:
+    return rel[0] >= REL_KW or rel[1] >= REL_SEM
+
+
 def add_protocol_pages(hits: list, manuals: list, question: str) -> list:
     """프로토콜 문서: 질문의 타입 번호 쪽을 맨 앞에 넣고, 프로토콜 쪽이 있으면 '저울 설정 방법' 쪽도 함께 넣음"""
     from protocol import question_types
@@ -670,7 +695,11 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                                            if m["manual_id"] not in visible_ids]
     notion = notion_pools(product, model, country, role)
     has_notion = any(notion[k] for k in ("normal", "define", "restricted"))
-    if not manuals and restricted and not has_notion:
+    # 권한 밖 문서는 '질문과 정말 관련 있을 때만' 있다고 안내 (문서가 있다는 것만으로는 안내하지 않음)
+    r_rel = relevance(restricted, question) if restricted else (0.0, 0.0)
+    v_rel = relevance(manuals, question) if (restricted and manuals) else (0.0, 0.0)
+    restricted_hit = is_relevant(r_rel) and (r_rel[0] > v_rel[0] + 0.1 or r_rel[1] > v_rel[1] + 0.03)
+    if not manuals and restricted_hit and not has_notion:
         reason = "상위 권한 전용 문서에만 있는 내용"
         return {
             **base,
@@ -715,13 +744,10 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                 seen.add(mt["gpage"])
     hits = hits[:TOP_K + 2]
     hits = add_protocol_pages(hits, manuals, question)
-    hits = add_notion_hits(hits, notion, question, (question + " " + rewritten).strip(), role, ctx)
     ctx["restricted"] = ""
-    if restricted:    # 권한 밖 문서가 보이는 문서보다 질문에 더 가까우면 '있다'는 사실만 Gemini 에 알림
-        r_hits = search_manuals(restricted, (question + " " + rewritten).strip(), top_k=2)
-        best_vis = max((h["score"] for h in hits if h["score"] < 9), default=0)
-        if r_hits and r_hits[0]["score"] >= best_vis - 0.05:
-            ctx["restricted"] = f"있음 (상위 권한 전용 문서 {len(restricted)}개에서 관련 내용 검색됨)"
+    hits = add_notion_hits(hits, notion, question, (question + " " + rewritten).strip(), role, ctx)
+    if restricted_hit and not ctx.get("restricted"):   # '있다'는 사실만 Gemini 에 알림
+        ctx["restricted"] = "있음 (상위 권한 전용 문서에서 질문과 관련된 내용이 검색됨)"
     ctx["photos"] = photo_note(photos)
     result, used_model = generate_answer(question, ctx, hits)
 
