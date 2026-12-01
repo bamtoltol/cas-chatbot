@@ -385,6 +385,8 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
 16. 발췌에 "[디파인 기능]" 줄이 있고 문의자 권한이 R&D 이면, 답변 첫 줄에 그 줄의 문장
     ("이 기능은 특정 디파인(…)을 사용하는 기능입니다.")을 그대로 쓴다. R&D 가 아니면 디파인 이름·define 값은 절대 쓰지 않는다.
 17. 제품명·브랜드는 [문의 제품 정보]의 모델명만 쓴다. 발췌에 없는 다른 제품명·회사명을 지어내지 않는다.
+18. 문의자는 라벨·바코드·티켓에 대해 '표시', '출력', '인쇄', '찍힘', '나오게'를 같은 뜻으로 쓴다.
+    [용어 풀이]에 적힌 말도 같은 뜻이다 (예: GS1 = 로지스틱스 바코드). 낱말이 달라도 발췌의 기능이 질문한 기능과 같으면 그 발췌로 답한다.
 """.replace("@RESTRICTED@", RESTRICTED_MSG.replace("\n", " ")).replace("@DEFINE@", DEFINE_MSG.replace("\n", " "))
 
 
@@ -415,6 +417,10 @@ def generate_answer(question: str, ctx: dict, hits: list):
                 f" / 문서 페이지 {h['gpage']} / 매뉴얼 표기 {h['printed_page'] or h['page']}쪽] ---\n")
 
     excerpts = "\n\n".join(f"{head(h)}{h['text'][:3500]}\n{fig_list(h)}" for h in hits)
+    try:                       # 관리 페이지 용어 사전: 질문 속 말 = 매뉴얼 용어 (AI 가 같은 기능으로 알아보게)
+        terms = " / ".join(f"{a} = {', '.join(b)}" for a, b, _ in glossary.matches(question, _PRODUCT.get()))
+    except Exception:
+        terms = ""
     prompt = f"""[문의 제품 정보]
 제품군: {ctx.get('product')} / 모델: {ctx.get('model')} / 국가: {ctx.get('country')}
 펌웨어: {ctx.get('firmware')} / 리비전: {ctx.get('revision')} / 문의자 권한: {ROLE_LABEL[ctx['role']]}
@@ -422,6 +428,7 @@ def generate_answer(question: str, ctx: dict, hits: list):
 첨부 사진 분석(이미지 AI 결과): {ctx.get('photos') or '없음'}
 [권한 제한 문서]: {ctx.get('restricted') or '없음'}
 [디파인 기능 안내]: {ctx.get('define') or '없음'}
+[용어 풀이]: {terms or '없음'}
 
 [문의 내용]
 {question}
