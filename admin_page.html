@@ -777,7 +777,9 @@ function renderNotion(n) {
     `<span>항목 <b style="color:var(--ink)">${n.count || 0}개</b> (${kinds})</span>`,
     `<span>사진 <b style="color:var(--ink)">${n.images || 0}장</b>${n.images_missing ? ` <span style="color:#b42318">(못 받은 사진 ${n.images_missing})</span>` : ''}</span>`,
     `<span>마지막 반영 <b style="color:var(--ink)">${last.at || '-'}</b>${last.at ? ` (${last.mode === 'full' ? '전체' : '변경분'} · 추가 ${last.added} · 수정 ${last.changed} · 삭제 ${last.removed})` : ''}</span>`,
-    n.count && !n.searchable ? '<span style="color:#b54708">키워드 검색만 (임베딩 실패)</span>' : ''].join('');
+    n.count && !n.searchable ? '<span style="color:#b54708">키워드 검색만 (임베딩 실패)</span>' : '',
+    (n.embed && n.embed.error) || (n.status && n.status.embed_error)
+      ? `<div style="flex-basis:100%;color:#b42318;font-size:12px;word-break:break-all">임베딩 오류${n.embed && n.embed.at ? ' (' + esc(n.embed.at) + ')' : ''}: ${esc((n.embed && n.embed.error) || n.status.embed_error)}</div>` : ''].join('');
 }
 $('nUpBtn').onclick = () => $('nFile').click();
 $('nFile').onchange = async () => {

@@ -110,7 +110,17 @@ def summary() -> dict:
     return {"count": len(entries), "by_kind": {KIND_LABEL.get(k, k): n for k, n in by.items()},
             "images": sum(len(e.get("images", [])) for e in entries),
             "images_missing": sum(1 for e in entries for im in e.get("images", []) if not im.get("saved")),
-            "searchable": vecs is not None, "last": meta, "status": STATUS}
+            "searchable": vecs is not None, "last": meta, "status": STATUS, "embed": _embed_info()}
+
+
+def _embed_info() -> dict:
+    """질문 임베딩 상태 (관리자 화면에 실패 이유 표시용)"""
+    try:
+        import rag
+        st = rag.EMBED_STATE
+        return {"ok": not st["error"], "error": st["error"], "at": st["at"], "model": rag.EMBED_MODEL}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
 
 
 # ── 가져오기 ─────────────────────────────────────
@@ -203,6 +213,7 @@ def import_bundle(bundle: dict):
                 vecs = embed_texts([entry_text(e) for e in entries], os.getenv("EMBED_MODEL", "gemini-embedding-2"))
             except BaseException as err:                 # 임베딩 실패해도 키워드 검색은 가능
                 print(f"⚠ 노션 임베딩 실패 → 키워드 검색만: {err}")
+                STATUS["embed_error"] = f"{os.getenv('EMBED_MODEL', 'gemini-embedding-2')}: {str(err)[:300]}"
             d = _dir()
             d.mkdir(parents=True, exist_ok=True)
             (d / "entries.json").write_text(json.dumps(entries, ensure_ascii=False), encoding="utf-8")

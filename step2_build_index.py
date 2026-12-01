@@ -77,18 +77,22 @@ def embed_texts(texts, model):
     while start < len(texts):
         size = batch if batch_mode else 1
         chunk = [t[:6000] if t.strip() else "(빈 페이지)" for t in texts[start:start + size]]
+        last_err = ""
         for attempt in range(5):
             try:
                 res = client.models.embed_content(model=model, contents=chunk)
                 break
             except Exception as e:  # 서버 혼잡(503), 사용량 초과(429) 등 → 잠깐 쉬고 재시도
+                last_err = str(e)[:300]
+                if getattr(e, "code", None) in (400, 401, 403):
+                    raise SystemExit(f"❌ 임베딩 요청 거부({e.code}): {last_err}")
                 if getattr(e, "code", None) == 404:
                     raise SystemExit(f"❌ 임베딩 모델 '{model}' 을 찾을 수 없습니다. .env 의 EMBED_MODEL 을 확인하세요.")
                 wait = 10 * (attempt + 1)
                 print(f"  ⚠ 임베딩 오류: {e}\n  → {wait}초 후 재시도")
                 time.sleep(wait)
         else:
-            raise SystemExit("❌ 임베딩을 5번 시도했지만 실패했습니다.")
+            raise SystemExit(f"❌ 임베딩을 5번 시도했지만 실패했습니다: {last_err}")
 
         # 요청한 페이지 수만큼 벡터가 왔는지 검증
         if len(res.embeddings) != len(chunk):

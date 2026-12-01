@@ -272,18 +272,30 @@ def rewrite_query(question: str, manual_id: str) -> str:
 _embed_cache = {}
 
 
+EMBED_STATE = {"down_until": 0.0, "error": "", "at": ""}   # 임베딩 API가 계속 실패하면 잠시 건너뜀
+EMBED_COOLDOWN = 300
+
+
 def embed_query(query: str):
-    """같은 질문은 한 번만 임베딩 (문서 여러 개를 검색해도 API 호출 1번 → 분당 호출 한도 절약)"""
+    """같은 질문은 한 번만 임베딩 (문서 여러 개를 검색해도 API 호출 1번 → 분당 호출 한도 절약)
+    API가 실패하면 5분간 바로 예외를 내서 키워드 검색으로 넘어감 (질문마다 재시도하며 기다리지 않게)"""
     if query not in _embed_cache:
-        for attempt in range(3):     # 동시에 몰릴 때 사용량 제한(429)·혼잡(503) → 잠깐 쉬고 다시
+        if time.time() < EMBED_STATE["down_until"]:
+            raise RuntimeError(f"임베딩 일시 중지 중: {EMBED_STATE['error']}")
+        for attempt in range(2):
             try:
                 res = get_client().models.embed_content(model=EMBED_MODEL, contents=[query])
                 break
             except Exception as e:
-                if attempt == 2:
+                code = getattr(e, "code", None)
+                if attempt == 1 or code in (400, 401, 403, 404):
+                    EMBED_STATE.update(down_until=time.time() + EMBED_COOLDOWN,
+                                       error=f"{EMBED_MODEL}: {str(e)[:300]}", at=time.strftime("%Y-%m-%d %H:%M:%S"))
+                    print(f"⚠ 임베딩 실패 → {EMBED_COOLDOWN // 60}분간 키워드 검색만: {e}")
                     raise
-                print(f"⚠ 임베딩 실패 → {1 + attempt}초 후 재시도: {e}")
-                time.sleep(1 + attempt)
+                print(f"⚠ 임베딩 실패 → 1초 후 재시도: {e}")
+                time.sleep(1)
+        EMBED_STATE.update(down_until=0.0, error="")
         v = np.array(res.embeddings[0].values, dtype=np.float32)
         if len(_embed_cache) > 200:
             _embed_cache.clear()
