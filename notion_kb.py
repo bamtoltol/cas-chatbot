@@ -223,7 +223,7 @@ def _model_ok(e: dict, model: str) -> bool:
 
 
 def _region_ok(e: dict, region_id: str, country: str) -> bool:
-    rs = e.get("regions") or []
+    rs = [r for r in (e.get("regions") or []) if r != "디파인"]   # '디파인'은 지역이 아니라 표시 → 지역 판단에서 뺌
     if not (country or "").strip() or not rs or "공통" in rs:
         return True
     if "국내" in rs and region_id == "KR":

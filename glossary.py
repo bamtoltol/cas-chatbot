@@ -31,7 +31,10 @@ DEFAULT_EXTRA = [
     {"term": "로지스틱스", "expand": ["GS1", "물류 바코드", "logistics"], "product": "Label Scale", "bidir": True},
     {"term": "HRI", "expand": ["바코드 아래 숫자", "사람이 읽는 문자"], "product": "Label Scale", "bidir": False},
     {"term": "괄호", "expand": ["bracket", "( )"], "product": "Label Scale", "bidir": True},
+    {"term": "화폐 기호", "expand": ["화폐 단위", "통화 기호", "$", "달러 표시", "Price Output Format"], "product": "Label Scale", "bidir": True},
+    {"term": "물류 바코드", "expand": ["GS1", "로지스틱스", "logistics barcode"], "product": "Label Scale", "bidir": False},
 ]
+SEED_VERSION = 2       # DEFAULT_EXTRA 에 새 기본 용어를 넣으면 올림 → 이미 만든 서버 사전에도 빠진 것만 한 번 추가
 
 
 def _dir() -> Path | None:
@@ -71,7 +74,19 @@ def _seed() -> dict:
     terms += [dict(x) for x in DEFAULT_EXTRA if norm(x["term"]) not in have]
     for t in terms:
         t.update(id=uuid.uuid4().hex[:10], used=0, last_used="")
-    return {"version": 1, "terms": terms, "notion_off": {}, "notion_hidden_rows": []}
+    return {"version": 1, "seed": SEED_VERSION, "terms": terms, "notion_off": {}, "notion_hidden_rows": []}
+
+
+def _upgrade(data: dict) -> bool:
+    """새 기본 용어를 기존 사전에 한 번만 추가 (관리자가 지운 용어를 다시 살리지 않도록 버전으로 1회만)"""
+    if data.get("seed", 1) >= SEED_VERSION:
+        return False
+    have = {(norm(t["term"]), t.get("product")) for t in data.get("terms", [])}
+    for x in DEFAULT_EXTRA:
+        if (norm(x["term"]), x["product"]) not in have:
+            data.setdefault("terms", []).append(dict(x, id=uuid.uuid4().hex[:10], used=0, last_used=""))
+    data["seed"] = SEED_VERSION
+    return True
 
 
 def load() -> dict:
@@ -83,6 +98,8 @@ def load() -> dict:
             m = f.stat().st_mtime
             if _cache["mtime"] != m:
                 _cache.update(mtime=m, data=json.loads(f.read_text(encoding="utf-8")))
+                if _upgrade(_cache["data"]):
+                    _write(_cache["data"])
             return _cache["data"]
         if _cache["data"] is None:
             _cache["data"] = _seed()
@@ -129,7 +146,7 @@ def save(terms: list, notion_off: dict, notion_hidden_rows: list) -> dict:
     off = {norm(k): _clean_list(v) for k, v in (notion_off or {}).items() if _clean_list(v)}
     hidden = sorted({norm(x) for x in notion_hidden_rows or [] if norm(x)})
     with _lock:
-        _write({"version": 1, "terms": out, "notion_off": off, "notion_hidden_rows": hidden})
+        _write({"version": 1, "seed": SEED_VERSION, "terms": out, "notion_off": off, "notion_hidden_rows": hidden})
     return {"ok": True, "count": len(out)}
 
 
@@ -203,7 +220,7 @@ def matches(query: str, product: str = "") -> list:
             out.append((t["term"], list(t["expand"]), t.get("id")))
             done.add(norm(t["term"]))
         elif t.get("bidir"):
-            hit = next((x for x in t["expand"] if len(norm(x)) >= 2 and norm(x) in q), None)
+            hit = next((x for x in t["expand"] if (len(norm(x)) >= 2 or not norm(x).isalnum()) and norm(x) in q), None)
             if hit:
                 out.append((hit, [t["term"]] + [x for x in t["expand"] if x != hit], t.get("id")))
     return out

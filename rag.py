@@ -553,9 +553,14 @@ def notion_pools(product, model, country, role):
     """모델·지역에 맞는 노션 항목을 권한별로 나눔: normal(답변에 사용) / define(디파인, R&D 아님) / restricted(권한 밖)"""
     entries, _ = notion_kb.load()
     region = country_to_region(country)
-    out = {"normal": [], "define": [], "restricted": []}
+    out = {"normal": [], "define": [], "restricted": [], "other_model": []}
     for i, e in enumerate(entries):
-        if notion_kb.unfinished(e) or not notion_kb.applies(e, product, model, country, region):
+        if notion_kb.unfinished(e):
+            continue
+        if not notion_kb.applies(e, product, model, country, region):
+            # 다른 모델 전용 기능 (예: CL7200 Admin E-mail) → 이름·번호로 물으면 '해당 모델 기능'이라고 안내
+            if notion_kb.applies(e, product, "", country, region) and notion_kb.role_ok(e, role):
+                out["other_model"].append((i, e))
             continue
         if not notion_kb.role_ok(e, role):
             out["restricted"].append((i, e))
@@ -608,9 +613,8 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
             strong, found = [], [x for x in found if (x[1].get("code") or "").upper() not in codes]
     if strong:
         main = strong
-    else:                          # 검색된 항목 중 다른 항목을 '먼저 필요한 설정'으로 가진 항목이 질문의 본 항목
-        fc = {(x[1].get("code") or "").upper() for x in found}
-        main = [x for x in found if fc & {c.upper() for c in x[1].get("prereq") or []}][:1] or found[:1]
+    else:                          # 검색 1순위가 질문의 본 항목 (그 항목의 '먼저 필요한 설정' 항목은 아래에서 뺌)
+        main = found[:1]
     pre = {c.upper() for x in main for c in (x[1].get("prereq") or [])}
     found = main + [x for x in found if x not in main and not strong and (x[1].get("code") or "").upper() not in pre]
     found = found[:2]
@@ -623,7 +627,14 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
         ctx["define"] = f"있음 ({notion_kb.KIND_LABEL.get(e['kind'], '')} {e.get('code', '')} {e.get('title', '')})"
         ctx["define_strong"] = d_named and not named
     r = [x for x in s(notion["restricted"], 1) if x[3]]
-    if r and not ctx.get("restricted") and (not found or (r[0][1].get("code") or "").upper() in codes or r[0][2] >= best):
+    ctx["notion_main"] = bool(found)
+    if not strong and not ctx.get("ambiguous"):
+        # 볼 수 있는 항목 중 이름·번호가 맞는 게 없고, 질문이 권한 밖 항목·다른 모델 항목을 이름·번호로 콕 집었으면 AI 없이 정해진 안내
+        pick = lambda pool: next((e for _, e in pool if _named(e, question) or (e.get("code") or "").upper() in codes
+                                  and len([1 for _, x in pool if (x.get("code") or "").upper() == (e.get("code") or "").upper()]) == 1), None)
+        ctx["restricted_named"] = pick(notion["restricted"])
+        ctx["other_model_named"] = None if ctx["restricted_named"] else pick(notion.get("other_model", []))      # 볼 수 있는 기능 매뉴얼 항목으로 답할 수 있음 → '권한 밖 문서 있음'은 알리지 않음
+    if r and not ctx.get("restricted") and ((r[0][1].get("code") or "").upper() in codes or _named(r[0][1], question) or not found):
         ctx["restricted"] = "있음 (상위 권한 전용 기능 매뉴얼에서 관련 내용 검색됨)"
     if add:
         front = [h for h in add if any(h["notion"] is x[1] for x in strong)]
@@ -921,7 +932,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     hits = add_protocol_pages(hits, manuals, question)
     ctx["restricted"] = ""
     hits = add_notion_hits(hits, notion, question, glossary.expand((question + " " + rewritten).strip(), _PRODUCT.get()), role, ctx)
-    if restricted_hit and not ctx.get("restricted"):   # '있다'는 사실만 Gemini 에 알림
+    if restricted_hit and not ctx.get("restricted") and not ctx.get("notion_main"):   # '있다'는 사실만 Gemini 에 알림
         ctx["restricted"] = "있음 (상위 권한 전용 문서에서 질문과 관련된 내용이 검색됨)"
     ctx["photos"] = photo_note(photos)
     if ctx.get("ambiguous") and not any(h.get("doc_type") == "notion" for h in hits):
@@ -934,6 +945,26 @@ def answer(question: str, product: str, model: str = "", country: str = "",
             **route(intent, True, False, "", ai=ai),
             "manual": None, "manual_id": None, "documents": [m["manual_name"] for m in manuals],
             "figures": [], "sources": [], "prerequisites": [], "related": [],
+            "elapsed_ms": int((time.time() - t0) * 1000),
+        }
+    if ctx.get("restricted_named") or ctx.get("other_model_named"):
+        e = ctx.get("restricted_named") or ctx["other_model_named"]
+        name = f"{notion_kb.code_label(e)} {e.get('title', '')}".strip()
+        if ctx.get("restricted_named"):
+            msg, reason, esc = RESTRICTED_MSG, "상위 권한 전용 기능", True
+        else:
+            ms = ", ".join(m for m in e.get("models") or [] if m)
+            msg = (f"문의하신 {name} 기능은 {ms} 모델용 기능이라 {model or '선택한 모델'}에는 해당하지 않습니다.\n"
+                   f"다른 모델에서 같은 기능이 필요하시면 기술문의를 접수해 주세요." if is_korean(question) else
+                   f"{name} is a feature for {ms} models and does not apply to {model or 'the selected model'}.\n"
+                   f"If you need it on another model, please submit a technical inquiry.")
+            reason, esc = "", False
+        return {
+            **base,
+            "answer": msg, "found": not esc, "escalate": esc, "escalate_reason": reason,
+            **route(intent, not esc, esc, reason, ai=ai),
+            "manual": None, "manual_id": None, "documents": [m["manual_name"] for m in manuals],
+            "figures": [], "sources": [], "prerequisites": [], "related": related_items(question, ctx, [], role, manuals),
             "elapsed_ms": int((time.time() - t0) * 1000),
         }
     result, used_model = generate_answer(question, ctx, hits)
