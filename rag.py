@@ -7,6 +7,8 @@ CAS 기술지원 챗봇 - 핵심 로직 (RAG: 검색 + 답변 생성)
   ③ generate_answer(): 검색된 페이지만 근거로 답변 생성         → Gemini
   ④ answer()         : ①~③을 묶어서 최종 결과(답변/근거/이관여부) 반환
 """
+import contextvars
+import glossary
 import csv
 import json
 import os
@@ -155,19 +157,16 @@ def keyword_score(query: str, page_text: str) -> float:
     return score
 
 
-# ── 용어 사전: 현장 용어 → 매뉴얼 용어 (data/glossary.csv 에 한 줄씩 추가) ──
-GLOSSARY = BASE / "data" / "glossary.csv"
+# ── 용어 사전: 현장 용어 → 매뉴얼 용어 (관리 페이지 '용어 사전' 탭, glossary.py) ──
+_PRODUCT = contextvars.ContextVar("glossary_product", default="")
 
 
 def expand_query(query: str, use_glossary: bool = True) -> str:
-    """'라벨폼' 처럼 매뉴얼에 없는 표현을 매뉴얼 용어로 확장 + 'm1510' 같은 메뉴코드 정리"""
+    """'라벨폼' 처럼 매뉴얼에 없는 표현을 매뉴얼 용어로 확장 + 'm1510' 같은 메뉴코드 정리
+    (질문한 제품군에 맞는 용어만: 단순 저울 문의에는 라벨 저울 용어를 붙이지 않음)"""
     extra = []
-    q_nospace = query.replace(" ", "").lower()
-    if use_glossary and GLOSSARY.exists():
-        with open(GLOSSARY, encoding="utf-8-sig") as f:
-            for row in csv.DictReader(f):
-                if row["term"].replace(" ", "").lower() in q_nospace:
-                    extra.append(row["expand"])
+    if use_glossary:
+        query = glossary.expand(query, _PRODUCT.get(), count=False)
     for code in re.findall(r"(?:m|menu|메뉴)?\s*([1-9][0-9A-Z]{3})(?![0-9])", query, flags=re.I):
         extra.append(f"메뉴코드 {code.upper()}")
     return (query + " " + " ".join(extra)).strip()
@@ -331,6 +330,12 @@ class GeminiAnswer(BaseModel):
     used_pages: list[int]  # 답변 근거로 사용한 발췌의 '문서 페이지' 번호
 
 
+DEFINE_NOTICE = ("※ 해당 기능은 일부 펌웨어에 추가 기능으로 적용되어 있어, "
+                 "사용 중인 펌웨어에 이 기능이 적용되어 있는지 확인이 필요합니다. 기술문의로 확인을 요청드렸습니다.")
+DEFINE_NOTICE_EN = ("※ This feature is available only as an add-on in some firmware versions. "
+                    "We need to confirm whether it is included in your firmware, so a technical inquiry has been raised.")
+DEFINE_REASON = "펌웨어 추가 기능(디파인) 적용 여부 확인 필요"
+DEFINE_NAME = re.compile(r"\bUSE_[A-Z0-9_]+\b(\s*디파인(\s*전용)?)?")
 DEFINE_MSG = ("이 기능은 특정 펌웨어(디파인)에서만 동작하는 기능이라 R&D 확인이 필요합니다.\n"
               "기술문의를 접수해 주시면 담당 부서에서 확인 후 안내드리겠습니다.")
 RESTRICTED_MSG = ("문의하신 내용은 상위 권한 전용 문서에 있어 현재 계정으로는 안내가 어렵습니다.\n"
@@ -375,9 +380,8 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
     (그 설정의 절차도, "먼저 ○○ 설정이 필요합니다" 같은 문장도 쓰지 않는다 — 서버가 따로 붙임).
     질문한 항목만 설명하고, 다른 메뉴·파라미터 발췌는 질문과 직접 관련 있을 때만 쓴다.
     답변에 '노션'이라는 말은 쓰지 않는다.
-15. [디파인 기능 안내]가 '있음'이고 질문이 그 기능에 대한 것이며 다른 발췌로 답할 수 없으면,
-    기능 내용은 설명하지 말고 "@DEFINE@" 라고 안내한 뒤 found=false, escalate=true,
-    escalate_reason="디파인 기능(R&D 확인 필요)" 으로 한다.
+15. 발췌에 "[펌웨어 추가 기능]" 줄이 있으면 그 기능도 다른 항목처럼 내용을 그대로 안내한다.
+    펌웨어 확인 안내 문장은 서버가 따로 붙이므로 쓰지 않는다. 디파인 이름(USE_로 시작하는 값)은 쓰지 않는다.
 16. 발췌에 "[디파인 기능]" 줄이 있고 문의자 권한이 R&D 이면, 답변 첫 줄에 그 줄의 문장
     ("이 기능은 특정 디파인(…)을 사용하는 기능입니다.")을 그대로 쓴다. R&D 가 아니면 디파인 이름·define 값은 절대 쓰지 않는다.
 17. 제품명·브랜드는 [문의 제품 정보]의 모델명만 쓴다. 발췌에 없는 다른 제품명·회사명을 지어내지 않는다.
@@ -548,9 +552,7 @@ def notion_pools(product, model, country, role):
             continue
         if not notion_kb.role_ok(e, role):
             out["restricted"].append((i, e))
-        elif e.get("is_define") and role != "rnd":
-            out["define"].append((i, e))
-        else:
+        else:          # 디파인 항목도 내용은 안내 (R&D 아니면 디파인 이름은 숨기고, 펌웨어 확인 안내 + 기술문의 이관)
             out["normal"].append((i, e))
     return out
 
@@ -559,6 +561,8 @@ def notion_hit(i, e, score, role):
     text = notion_kb.entry_text(e)
     if e.get("is_define") and role == "rnd":
         text = f"[디파인 기능] 이 기능은 특정 디파인({e.get('define') or '전용 펌웨어'})을 사용하는 기능입니다.\n" + text
+    elif e.get("is_define"):
+        text = "[펌웨어 추가 기능] 일부 펌웨어에만 있는 기능\n" + DEFINE_NAME.sub("", text).replace(", 디파인", "").replace("지역: 디파인\n", "")
     title = f"{notion_kb.KIND_LABEL.get(e['kind'], '')} {e.get('code', '')} {e.get('title', '')}".strip()
     return dict(page=i + 1, gpage=notion_kb.OFFSET + i + 1, printed_page=e.get("code") or "", title=title,
                 text=text, score=round(score, 3), manual_id=notion_kb.MANUAL_ID, manual_name=notion_kb.MANUAL_NAME,
@@ -580,7 +584,10 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
     codes = notion_kb.codes_in(question)
     d = [x for x in s(notion["define"], 1) if x[3]]
     named = [x for x in found if _named(x[1], question)]
-    d_named = bool(d) and _named(d[0][1], question)
+    d_code = bool(d) and (d[0][1].get("code") or "").upper() in codes
+    # 디파인 항목을 이름으로 콕 집었거나, 번호로 물었는데 그 번호가 디파인 항목에만 있으면 '디파인 기능' 질문
+    d_named = bool(d) and (_named(d[0][1], question) or (d_code and not any(
+        (e.get("code") or "").upper() in codes for _, e in notion["normal"])))
     if named:                      # 이름까지 맞는 항목이 1순위
         strong = named
     elif d_named:                  # 이름으로 콕 집은 게 디파인 항목 → 같은 번호의 다른 항목으로 답하지 않음
@@ -604,7 +611,7 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
     add = [notion_hit(i, e, sc, role) for i, e, sc, _ in found]
     best = max([sc for _, _, sc, _ in found] + [0])
     ctx.setdefault("define", "")
-    if d and (not found or (d[0][1].get("code") or "").upper() in codes or d_named or d[0][2] >= best):
+    if d and not named and not ctx.get("ambiguous") and (not found or d_code or d_named or d[0][2] >= best):
         e = d[0][1]
         ctx["define"] = f"있음 ({notion_kb.KIND_LABEL.get(e['kind'], '')} {e.get('code', '')} {e.get('title', '')})"
         ctx["define_strong"] = d_named and not named
@@ -658,6 +665,8 @@ def notion_prereqs(notion_hits, notion, role, manuals):
                     body = re.sub(r"\[\[사진:\d+\]\]", "", body)
                     if e.get("is_define") and role == "rnd":
                         body = f"이 기능은 특정 디파인({e.get('define') or '전용 펌웨어'})을 사용하는 기능입니다.\n\n" + body
+                    elif e.get("is_define"):
+                        body = DEFINE_NAME.sub("", body)
                     item.update(status="ok", body=normalize_layout(body), figures=figs)
             else:      # 노션에 없거나 제외된 항목 → 사용자 매뉴얼 목차 이름만
                 for m in manuals:
@@ -752,7 +761,7 @@ def related_items(question, ctx, hits, role, manuals, used_pages=()):
     for i, e, sc, rel in ctx.get("notion_related") or []:
         code = e.get("code") or ""
         name = e.get("title_ko") or e.get("title") or ""
-        if code in seen or not (rel or any(w.lower() in name.lower() for w in words)):
+        if code in seen or not any(w.lower() in name.lower() for w in words):
             continue
         seen.add(code)
         lbl = notion_kb.code_label(e)
@@ -785,7 +794,7 @@ def ambiguous_catalog(ctx, question, role):
         lbl = notion_kb.code_label(e)
         name = e.get("title_ko") or e.get("title") or ""
         items.append({"id": f"a{j}", "parent": "", "kind": e["kind"], "code": lbl, "name": name, "name2": "",
-                      "group": "", "badge": "디파인" if k == "define" else "", "leaf": True, "count": 0,
+                      "group": "", "badge": "펌웨어 추가" if e.get("is_define") else "", "leaf": True, "count": 0,
                       "question": _ask(lbl, name, question)})
     lbl = notion_kb.code_label(amb[0][1])
     title = (f"{lbl} 안에 세부 기능이 {len(items)}개 있어요. 어떤 기능인가요?" if ko
@@ -815,6 +824,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                revision=revision, role=role, **intent)
     base = {"role": ROLE_LABEL[role], **intent, "detected": detected}
 
+    import products as _P
+    _PRODUCT.set(_P.detect(question)[0] or product or "")   # 용어 사전: 질문에 적힌 제품 > 고른 제품
     manuals = select_manuals(product, country, model, role)
     # 같은 제품·지역 문서 중 '권한이 더 높아야 볼 수 있는' 문서 (내용은 보여주지 않고, 있다는 사실만 안내 → 기술문의)
     visible_ids = {m["manual_id"] for m in manuals}
@@ -901,20 +912,20 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     hits = hits[:TOP_K + 2]
     hits = add_protocol_pages(hits, manuals, question)
     ctx["restricted"] = ""
-    hits = add_notion_hits(hits, notion, question, (question + " " + rewritten).strip(), role, ctx)
+    hits = add_notion_hits(hits, notion, question, glossary.expand((question + " " + rewritten).strip(), _PRODUCT.get()), role, ctx)
     if restricted_hit and not ctx.get("restricted"):   # '있다'는 사실만 Gemini 에 알림
         ctx["restricted"] = "있음 (상위 권한 전용 문서에서 질문과 관련된 내용이 검색됨)"
     ctx["photos"] = photo_note(photos)
-    if role != "rnd" and ctx.get("define_strong"):
-        # 이름으로 콕 집은 기능이 디파인 전용 → AI 를 거치지 않고 정해진 안내 (디파인 이름은 보여주지 않음)
-        reason = "디파인 기능(R&D 확인 필요)"
+    if ctx.get("ambiguous") and not any(h.get("doc_type") == "notion" for h in hits):
+        # 번호만 물었고 그 번호에 세부 기능이 여럿 → AI 로 아무거나 답하지 않고 '어떤 기능인가요?' 목록
+        cat = ambiguous_catalog(ctx, question, role)
         return {
             **base,
-            "answer": DEFINE_MSG,
-            "found": False, "escalate": True, "escalate_reason": reason,
-            **route(intent, False, True, reason, ai=ai),
+            "answer": cat["title"], "catalog": cat,
+            "found": True, "escalate": False, "escalate_reason": "",
+            **route(intent, True, False, "", ai=ai),
             "manual": None, "manual_id": None, "documents": [m["manual_name"] for m in manuals],
-            "figures": [], "sources": [], "prerequisites": [], "related": related_items(question, ctx, [], role, manuals),
+            "figures": [], "sources": [], "prerequisites": [], "related": [],
             "elapsed_ms": int((time.time() - t0) * 1000),
         }
     result, used_model = generate_answer(question, ctx, hits)
@@ -974,6 +985,15 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         lead = (f"먼저 {names} 설정이 필요합니다 (아래 '먼저 필요한 설정' 참고)" if is_korean(question)
                 else f"{names} must be set up first (see 'Required settings' below)")
         answer_text = lead + "\n" + answer_text
+    used_define = role != "rnd" and result.found and any(
+        h.get("doc_type") == "notion" and h["gpage"] in used_pages and h["notion"].get("is_define") for h in hits)
+    if role != "rnd":
+        answer_text = DEFINE_NAME.sub("", answer_text)
+        answer_text = re.sub(r"\.\s*\.", ".", re.sub(r"[ \t]+\.", ".", answer_text))
+    if used_define:   # 일부 펌웨어 전용 기능 → 내용은 안내하고, 펌웨어 적용 여부 확인을 위해 기술문의로 이관
+        answer_text = answer_text.rstrip() + "\n\n" + (DEFINE_NOTICE if is_korean(question) else DEFINE_NOTICE_EN)
+        result.escalate = True
+        result.escalate_reason = result.escalate_reason or DEFINE_REASON
     sources = [
         {"page": h["page"], "gpage": h["gpage"], "code": (h.get("notion") or {}).get("code"),
          # 인쇄 쪽 번호를 못 읽은 문서(프로토콜·슬라이드)는 PDF 쪽 번호 / 기능 매뉴얼은 항목 번호(M1872, P535, 22번)

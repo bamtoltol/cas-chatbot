@@ -384,3 +384,83 @@ def patch_doc(manual_id: str, body: DocPatch, x_admin_token: str | None = Header
         threading.Thread(target=_build, args=(manual_id,), daemon=True).start()
         return {"ok": True, "message": f"{row['manual_name']} 다시 변환을 시작했어요(몇 분)."}
     return {"ok": True, "message": f"{row['manual_name']} 정보를 수정했어요."}
+
+
+# ── 용어 사전 ──────────────────────────────────
+@router.get("/admin/glossary")
+def glossary_list(x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import glossary
+    data = glossary.load()
+    return {"terms": glossary.all_terms(), "notion_off": data.get("notion_off", {}),
+            "notion_hidden_rows": data.get("notion_hidden_rows", []), "missed": glossary.missed()[:100]}
+
+
+class GlossaryBody(BaseModel):
+    terms: list[dict]
+    notion_off: dict = {}
+    notion_hidden_rows: list[str] = []
+
+
+@router.post("/admin/glossary")
+def glossary_save(body: GlossaryBody, x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import glossary
+    try:
+        r = glossary.save(body.terms, body.notion_off, body.notion_hidden_rows)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return r | {"message": f"용어 사전을 저장했어요 ({r['count']}개). 바로 적용됩니다."}
+
+
+class GlossaryTest(BaseModel):
+    question: str
+    product: str = "Label Scale"
+
+
+@router.post("/admin/glossary/test")
+def glossary_test(body: GlossaryTest, x_admin_token: str | None = Header(default=None)):
+    """넓혀진 검색어 + 1순위 결과 (기능 매뉴얼 → 없으면 사용자 매뉴얼)"""
+    _check(x_admin_token)
+    import glossary
+    import notion_kb
+    import rag
+    q = body.question.strip()
+    if not q:
+        raise HTTPException(400, "질문을 입력해 주세요.")
+    m = glossary.matches(q, body.product)
+    expanded = glossary.expand(q, body.product, count=False)
+    top = None
+    pools = rag.notion_pools(body.product, "", "", "rnd")
+    pool = pools["normal"] + pools["restricted"]
+    if pool:
+        r = notion_kb.search(expanded, q, pool, 1, rag.keyword_score, rag.embed_query)
+        if r and r[0][3]:
+            e = r[0][1]
+            body_txt = notion_kb.section(e, "기능 설명") or (e.get("text") or "")
+            top = {"where": notion_kb.source_name(e), "title": f"{e.get('code', '')} {e.get('title', '')}".strip(),
+                   "define": bool(e.get("is_define")), "snippet": re.sub(r"\s+", " ", body_txt)[:120]}
+    if not top:
+        token = rag._PRODUCT.set(body.product)
+        try:
+            ms = rag.select_manuals(body.product, "", "", "rnd")
+            hits = rag.search_manuals(ms, q, top_k=1) if ms else []
+        finally:
+            rag._PRODUCT.reset(token)
+        if hits:
+            h = hits[0]
+            top = {"where": h.get("manual_name", ""), "title": f"{h.get('printed_page') or h.get('page')}쪽",
+                   "define": False, "snippet": re.sub(r"\s+", " ", h.get("text", ""))[:120]}
+    return {"matches": [{"found": a, "add": b} for a, b, _ in m], "expanded": expanded, "top": top}
+
+
+class MissedBody(BaseModel):
+    q: str
+
+
+@router.post("/admin/glossary/missed-clear")
+def glossary_missed_clear(body: MissedBody, x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import glossary
+    glossary.clear_missed(body.q)
+    return {"ok": True}

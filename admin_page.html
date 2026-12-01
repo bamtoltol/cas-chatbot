@@ -26,6 +26,22 @@ button{font:inherit;cursor:pointer}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);margin-bottom:20px}
 .tab{background:none;border:0;padding:10px 16px;font-size:14px;font-weight:500;color:var(--sub);border-bottom:2px solid transparent;margin-bottom:-1px}
 .tab.on{color:var(--blue);border-bottom-color:var(--blue)}
+.glay{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:16px;align-items:start}.glay .card{margin-top:0}.glay .side .card+.card{margin-top:16px}
+.ptabs{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:2px 0 10px}.ptabs button{border:0;border-right:1px solid var(--line);background:#fff;padding:6px 13px;font-size:13px;color:var(--sub)}
+.ptabs button:last-child{border-right:0}.ptabs button.on{background:var(--blue);color:#fff}
+.gfil{display:flex;gap:6px}.gfil button{border:1px solid var(--line);background:#fff;border-radius:999px;padding:4px 11px;font-size:12px;color:var(--sub)}.gfil button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.gt td{vertical-align:top;padding:9px 8px}.gt .gterm{font-weight:600;cursor:text}.gt tr.ghid td{color:var(--muted)}.gt tr.ghid .gterm{text-decoration:line-through}
+.gc{display:inline-flex;align-items:center;background:var(--blue-50);color:#1d4f91;border-radius:999px;padding:2px 9px;font-size:12px;margin:0 4px 4px 0;cursor:text}
+.gc i{font-style:normal;margin-left:5px;color:#7a93b8;cursor:pointer}.gc i:hover{color:var(--red)}
+.gc.off{background:var(--gray-50);color:var(--muted);text-decoration:line-through}.gc.off i{text-decoration:none}
+.gc.add{background:#fff;border:1px dashed #9db4d6;cursor:pointer}.gc input{border:0;outline:0;padding:0;font-size:12px;width:110px;background:transparent}
+.gc.edit{background:#fff;border:1.5px solid var(--blue);padding:1px 7px}
+.gp{font-size:11.5px;border-radius:5px;padding:2px 6px;border:0;cursor:pointer;width:auto}.gp-l{background:#e8f5ee;color:#1b7a43}.gp-s{background:#fdf0e6;color:#b4541a}.gp-a{background:var(--gray-50);color:var(--sub)}
+.gsrc{font-size:11.5px;border-radius:5px;padding:2px 6px}.gsrc.me{background:var(--green-50);color:var(--green)}.gsrc.nt{background:var(--gray-50);color:var(--sub)}
+.glink{border:0;background:none;color:var(--blue);font-size:12.5px;padding:2px 4px;cursor:pointer}.glink.del{color:var(--red)}
+.gpager{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--muted);padding:10px 2px 0}.gpager button{border:1px solid var(--line);background:#fff;border-radius:6px;padding:3px 9px;margin-left:4px;font-size:12px}
+.gres{border:1px dashed var(--blue-100);border-radius:8px;padding:10px 12px;margin-top:10px;font-size:13px;line-height:1.6}.gres .hl{background:#fff3c4;border-radius:3px;padding:0 3px}
+.gtip{font-size:11px;color:var(--blue);margin-top:2px}
 .lgrid{display:grid;grid-template-columns:1fr;gap:16px}.lgrid .card{margin-top:0}
 .lt td{vertical-align:middle}.lt .nm input{width:100%;padding:6px 8px;font-size:13.5px}.lt select{font-size:12.5px;padding:5px 8px;width:100%}
 .ctag{display:inline-flex;align-items:center;gap:4px;background:#eef2f7;border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;font-size:12px}
@@ -135,6 +151,7 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
     <button class="tab" data-tab="docs">내부 문서</button>
     <button class="tab" data-tab="products">제품·모델</button>
     <button class="tab" data-tab="lists">목록 설정</button>
+    <button class="tab" data-tab="gloss">용어 사전</button>
   </div>
 
   <section id="tab-ai">
@@ -253,6 +270,41 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
     </div>
     <div class="savebar" id="lsavebar"><span id="lsaveText">변경 사항 있음</span>
       <span style="display:flex;gap:8px"><button class="btn" id="lundo">되돌리기</button><button class="btn primary" id="lsave">저장</button></span></div>
+  </section>
+
+  <section id="tab-gloss" class="hide">
+    <div class="glay">
+      <div class="card">
+        <div class="head" style="margin-bottom:4px"><div><h3>용어 사전 <span class="desc" id="gCount" style="font-weight:400"></span></h3>
+          <p class="desc" style="margin-bottom:8px">질문에 왼쪽 말이 있으면 오른쪽 말까지 같이 검색해요. 고치면 바로 저장·적용돼요(배포 필요 없음).</p></div></div>
+        <div class="ptabs" id="gProd"></div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px">
+          <input id="gTerm" placeholder="질문에 나온 말 (예: 로지스틱스)" style="width:190px">
+          <input id="gExp" placeholder="같이 찾을 말 — 쉼표로 구분 (예: GS1, 물류 바코드)" style="flex:1">
+          <select id="gNewProd" style="width:110px"><option value="Label Scale">라벨 저울</option><option value="Simple Weight Scale">단순 저울</option><option value="all">공통</option></select>
+          <label style="font-size:12px;display:flex;gap:4px;align-items:center;white-space:nowrap"><input type="checkbox" id="gBidir" checked style="width:auto">양방향</label>
+          <button class="btn primary" id="gAdd">추가</button></div>
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:6px">
+          <input id="gQ" placeholder="🔍 용어 찾기" style="flex:1"><div class="gfil" id="gSrc"><button data-v="" class="on">전체</button><button data-v="me">직접</button><button data-v="notion">노션 자동</button></div></div>
+        <table class="gt"><thead><tr><th style="width:150px">질문에 나온 말</th><th>같이 찾을 말</th><th style="width:84px">제품</th><th style="width:70px">출처</th><th style="width:82px"></th></tr></thead><tbody id="gRows"></tbody></table>
+        <div class="gpager"><span id="gPageInfo"></span><span id="gPager"></span></div>
+        <p class="desc" style="margin-top:10px">· 태그 클릭 → 그 자리에서 고치기(Enter 저장 · Esc 취소) · × 빼기 · '+ 추가'로 새 말. 굵은 왼쪽 말도 클릭하면 고칠 수 있어요.
+          · <b>양방향</b>: 오른쪽 말이 질문에 나와도 왼쪽 말을 같이 찾아요. · <b>제품</b>: 단순 저울 문의(질문에 단순 저울 모델이 있거나 단순 저울을 고른 경우)에는 라벨 저울 용어를 쓰지 않아요. 제품 칸을 누르면 바뀌어요.
+          · <b>노션 자동</b>: 노션 묶음의 한글·영문 이름과 번호로 자동으로 만들어요. ×로 뺀 태그는 회색(↺로 되살림)으로 남고 노션을 다시 올려도 다시 생기지 않아요. 직접 만든 용어와 겹치면 직접 만든 쪽이 우선이에요.</p>
+      </div>
+      <div class="side">
+        <div class="card">
+          <h3>미리 시험해 보기</h3><p class="desc">질문을 넣으면 어떻게 넓혀서 검색하는지와 1순위 결과를 보여줘요.</p>
+          <div style="display:flex;gap:6px"><select id="gtProd" style="width:105px"><option value="Label Scale">라벨 저울</option><option value="Simple Weight Scale">단순 저울</option></select>
+            <input id="gtQ" placeholder="예: gs1 바코드 괄호표시 어떻게해?" style="flex:1"><button class="btn" id="gtBtn">시험</button></div>
+          <div id="gtRes"></div>
+        </div>
+        <div class="card">
+          <h3>못 찾은 질문 <span class="desc" id="gMissN" style="font-weight:400"></span></h3><p class="desc">답을 못 찾은 질문이에요. 용어를 추가하면 다음부터 찾을 수 있어요.</p>
+          <table><thead><tr><th>질문</th><th style="width:44px">횟수</th><th style="width:96px"></th></tr></thead><tbody id="gMiss"></tbody></table>
+        </div>
+      </div>
+    </div>
   </section>
 </div>
 
@@ -568,11 +620,145 @@ document.addEventListener('click', async e => {
   try { await api('/admin/documents/' + b.dataset.del, {method: 'DELETE'}); banner(b.dataset.del + ' 삭제됨'); refresh(); } catch (err) { if (err.message !== '401') banner(err.message, 'err'); }
 });
 
+
+// ── 용어 사전 ─────────────────────────────────
+const GP = {'Label Scale': ['라벨 저울', 'gp-l'], 'Simple Weight Scale': ['단순 저울', 'gp-s'], 'all': ['공통', 'gp-a']};
+const GPN = ['Label Scale', 'Simple Weight Scale', 'all'];
+let G = {terms: [], notion_off: {}, notion_hidden_rows: [], missed: []}, gProd = '', gSrc = '', gPage = 0, gEdit = null;
+const gn = t => (t || '').replace(/\s+/g, '').toLowerCase();
+async function loadGloss() {
+  try { G = DEMO ? {terms: [{id: 'a', term: '로지스틱스', expand: ['GS1', '물류 바코드', 'logistics'], product: 'Label Scale', bidir: true, source: 'me', used: 3, last_used: '2026-12-01 09:00'},
+      {id: 'b', term: '영점', expand: ['Zero Range Error', 'zero'], product: 'all', source: 'me'}, {term: '메시지 표시시간', expand: ['Display Message Time', 'P535'], off: [], product: 'Label Scale', source: 'notion'}],
+      notion_off: {}, notion_hidden_rows: [], missed: [{q: 'gs1 바코드 괄호표시 어떻게해?', n: 3, last: '2026-12-01'}]} : await api('/admin/glossary');
+    renderGloss(); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
+}
+function gList() {
+  const q = gn($('gQ').value);
+  return G.terms.filter(t => (!gProd || t.product === gProd) && (!gSrc || t.source === gSrc)
+    && (!q || gn(t.term).includes(q) || t.expand.concat(t.off || []).some(x => gn(x).includes(q))))
+    .sort((a, b) => (b.last_used || '').localeCompare(a.last_used || '') || (a.source === b.source ? 0 : a.source === 'me' ? -1 : 1));
+}
+function renderGloss() {
+  const n = p => G.terms.filter(t => !p || t.product === p).length;
+  const me = G.terms.filter(t => t.source === 'me').length;
+  $('gCount').textContent = `· ${G.terms.length}개 (직접 ${me} · 노션 자동 ${G.terms.length - me})`;
+  $('gProd').innerHTML = [['', '전체'], ['Label Scale', '라벨 저울'], ['Simple Weight Scale', '단순 저울'], ['all', '공통']]
+    .map(([v, l]) => `<button data-v="${v}" class="${gProd === v ? 'on' : ''}">${l} ${n(v)}</button>`).join('');
+  const list = gList(), per = 20, pages = Math.max(1, Math.ceil(list.length / per));
+  gPage = Math.min(gPage, pages - 1);
+  $('gRows').innerHTML = list.slice(gPage * per, gPage * per + per).map(t => {
+    const k = t.source === 'me' ? t.id : 'n:' + gn(t.term);
+    const editing = gEdit && gEdit.k === k;
+    const chips = t.expand.map((x, i) => editing && gEdit.i === i ? `<span class="gc edit"><input data-ge value="${esc(x)}"></span>`
+        : `<span class="gc" data-chip="${i}">${esc(x)}<i data-x="${i}">×</i></span>`).join('')
+      + (t.off || []).map(x => `<span class="gc off">${esc(x)}<i data-back="${esc(x)}">↺</i></span>`).join('')
+      + (editing && gEdit.i === -1 ? `<span class="gc edit"><input data-ge placeholder="새 말 입력 후 Enter"></span>` : `<span class="gc add" data-plus>+ 추가</span>`)
+      + (editing ? '<div class="gtip">Enter 저장 · Esc 취소</div>' : '');
+    const term = editing && gEdit.i === 'term' ? `<input data-ge value="${esc(t.term)}" style="padding:3px 6px;font-size:13px">`
+      : `<span class="gterm" ${t.source === 'me' ? 'data-term' : ''}>${esc(t.term)}</span>${t.bidir ? ' <span class="desc" title="양방향">⇄</span>' : ''}`;
+    const [pl, pc] = GP[t.product] || GP.all;
+    return `<tr data-k="${k}" class="${t.hidden ? 'ghid' : ''}"><td>${term}</td><td>${chips}</td>
+      <td>${t.source === 'me' ? `<button class="gp ${pc}" data-prod>${pl}</button>` : `<span class="gp ${pc}">${pl}</span>`}</td>
+      <td><span class="gsrc ${t.source === 'me' ? 'me' : 'nt'}">${t.source === 'me' ? '직접' : '노션 자동'}</span></td>
+      <td>${t.source === 'me' ? `<button class="glink" data-bidir>${t.bidir ? '단방향' : '양방향'}</button><button class="glink del" data-del>삭제</button>`
+        : `<button class="glink" data-hide>${t.hidden ? '다시 쓰기' : '전체 숨기기'}</button>`}</td></tr>`;
+  }).join('') || '<tr><td colspan="5" class="empty">용어가 없어요</td></tr>';
+  $('gPageInfo').textContent = list.length ? `${gPage * per + 1}–${Math.min(list.length, gPage * per + per)} / ${list.length} · 최근 쓰인 순` : '';
+  $('gPager').innerHTML = pages > 1 ? `<button data-pg="-1" ${gPage ? '' : 'disabled'}>‹</button> ${gPage + 1} / ${pages} <button data-pg="1" ${gPage < pages - 1 ? '' : 'disabled'}>›</button>` : '';
+  $('gMissN').textContent = G.missed.length ? `· ${G.missed.length}건` : '';
+  $('gMiss').innerHTML = G.missed.slice(0, 30).map(m => `<tr><td>${esc(m.q)}</td><td>${m.n}</td><td><button class="glink" data-madd="${esc(m.q)}">용어 추가</button><button class="glink del" data-mdel="${esc(m.q)}">×</button></td></tr>`).join('')
+    || '<tr><td colspan="3" class="empty">없어요</td></tr>';
+  const inp = document.querySelector('#gRows input[data-ge]'); if (inp) { inp.focus(); inp.select && inp.value && inp.select(); }
+}
+function gFind(k) { return G.terms.find(t => (t.source === 'me' ? t.id : 'n:' + gn(t.term)) === k); }
+let gSaveT;
+function gSave() {
+  clearTimeout(gSaveT);
+  gSaveT = setTimeout(async () => {
+    const body = {terms: G.terms.filter(t => t.source === 'me').map(t => ({id: t.id, term: t.term, expand: t.expand, product: t.product, bidir: !!t.bidir})),
+      notion_off: Object.fromEntries(G.terms.filter(t => t.source === 'notion' && (t.off || []).length).map(t => [gn(t.term), t.off])),
+      notion_hidden_rows: G.terms.filter(t => t.source === 'notion' && t.hidden).map(t => gn(t.term))};
+    try { const j = await api('/admin/glossary', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}); banner(j.message || '저장했어요'); loadGloss(); }
+    catch (e) { if (e.message !== '401') { banner(e.message, 'err'); loadGloss(); } }
+  }, 500);
+}
+function gCommit(val) {
+  const t = gFind(gEdit.k), i = gEdit.i; gEdit = null; val = (val || '').trim();
+  if (!t) return renderGloss();
+  if (i === 'term') { if (val) t.term = val; }
+  else if (i === -1) { val.split(',').map(x => x.trim()).filter(Boolean).forEach(x => { if (!t.expand.some(y => gn(y) === gn(x))) t.expand.push(x); }); }
+  else if (val) t.expand[i] = val; else t.expand.splice(i, 1);
+  if (t.source === 'notion' && i !== 'term') { renderGloss(); return; }
+  renderGloss(); gSave();
+}
+$('gRows').addEventListener('click', e => {
+  const tr = e.target.closest('tr[data-k]'); if (!tr) return;
+  const t = gFind(tr.dataset.k); if (!t) return;
+  const d = e.target.dataset;
+  if (d.x !== undefined) {
+    const x = t.expand.splice(+d.x, 1)[0];
+    if (t.source === 'notion') t.off = (t.off || []).concat(x);
+    else if (!t.expand.length) { banner('같이 찾을 말이 하나는 있어야 해요. 용어를 지우려면 삭제를 눌러 주세요.', 'err'); t.expand.push(x); return; }
+    renderGloss(); gSave(); return;
+  }
+  if (d.back !== undefined) { t.off = (t.off || []).filter(y => y !== d.back); t.expand.push(d.back); renderGloss(); gSave(); return; }
+  if (d.hide !== undefined) { t.hidden = !t.hidden; renderGloss(); gSave(); return; }
+  if (d.bidir !== undefined) { t.bidir = !t.bidir; renderGloss(); gSave(); return; }
+  if (d.prod !== undefined) { t.product = GPN[(GPN.indexOf(t.product) + 1) % 3]; renderGloss(); gSave(); return; }
+  if (d.del !== undefined) {
+    const b = e.target; if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = '정말?'; setTimeout(() => { delete b.dataset.armed; b.textContent = '삭제'; }, 3000); return; }
+    G.terms = G.terms.filter(y => y !== t); renderGloss(); gSave(); return;
+  }
+  if (t.source !== 'me' && d.chip !== undefined) return;     // 노션 자동 태그: 고치기 대신 빼기만
+  if (d.chip !== undefined) { gEdit = {k: tr.dataset.k, i: +d.chip}; renderGloss(); return; }
+  if (d.plus !== undefined) { if (t.source !== 'me') { banner('노션 자동 용어에 말을 더하려면 같은 이름으로 직접 용어를 추가해 주세요 (직접 만든 쪽이 우선).', 'err'); return; } gEdit = {k: tr.dataset.k, i: -1}; renderGloss(); return; }
+  if (d.term !== undefined) { gEdit = {k: tr.dataset.k, i: 'term'}; renderGloss(); }
+});
+$('gRows').addEventListener('keydown', e => {
+  if (!e.target.dataset || e.target.dataset.ge === undefined) return;
+  if (e.key === 'Enter') { e.preventDefault(); gCommit(e.target.value); }
+  if (e.key === 'Escape') { gEdit = null; renderGloss(); }
+});
+$('gRows').addEventListener('focusout', e => { if (e.target.dataset && e.target.dataset.ge !== undefined && gEdit) setTimeout(() => gEdit && gCommit(e.target.value), 120); });
+$('gProd').onclick = e => { const b = e.target.closest('button'); if (!b) return; gProd = b.dataset.v; gPage = 0; if (gProd) $('gNewProd').value = gProd; renderGloss(); };
+$('gSrc').onclick = e => { const b = e.target.closest('button'); if (!b) return; gSrc = b.dataset.v; gPage = 0;
+  document.querySelectorAll('#gSrc button').forEach(x => x.classList.toggle('on', x === b)); renderGloss(); };
+$('gQ').oninput = () => { gPage = 0; renderGloss(); };
+$('gPager').onclick = e => { const b = e.target.closest('button[data-pg]'); if (b) { gPage += +b.dataset.pg; renderGloss(); } };
+function gAddNew() {
+  const term = $('gTerm').value.trim(), ex = $('gExp').value.split(',').map(x => x.trim()).filter(Boolean);
+  if (!term || !ex.length) { banner('질문에 나온 말과 같이 찾을 말을 입력해 주세요.', 'err'); return; }
+  const prod = $('gNewProd').value;
+  const same = G.terms.find(t => t.source === 'me' && gn(t.term) === gn(term) && t.product === prod);
+  if (same) ex.forEach(x => { if (!same.expand.some(y => gn(y) === gn(x))) same.expand.push(x); });
+  else G.terms.unshift({id: 'new' + Date.now(), term, expand: ex, product: prod, bidir: $('gBidir').checked, source: 'me', last_used: '9999'});
+  $('gTerm').value = ''; $('gExp').value = ''; gSrc = ''; $('gQ').value = ''; gPage = 0; renderGloss(); gSave();
+}
+$('gAdd').onclick = gAddNew; $('gExp').onkeydown = e => { if (e.key === 'Enter') gAddNew(); };
+$('gMiss').onclick = async e => {
+  const d = e.target.dataset;
+  if (d.madd !== undefined) { $('gTerm').value = ''; $('gExp').value = ''; $('gtQ').value = d.madd; $('gTerm').focus(); banner('질문에서 넓혀 찾을 말을 왼쪽 위 칸에 입력하고 추가해 주세요. 시험 칸에 질문을 넣어 뒀어요.'); }
+  if (d.mdel !== undefined) { try { await api('/admin/glossary/missed-clear', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({q: d.mdel})}); G.missed = G.missed.filter(m => m.q !== d.mdel); renderGloss(); } catch (err) { if (err.message !== '401') banner(err.message, 'err'); } }
+};
+async function gTest() {
+  const q = $('gtQ').value.trim(); if (!q) return;
+  $('gtRes').innerHTML = '<div class="gres">찾는 중...</div>';
+  try {
+    const r = await api('/admin/glossary/test', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({question: q, product: $('gtProd').value})});
+    const m = (r.matches || []).map(x => `<span class="hl">${esc(x.found)}</span> → ${x.add.map(esc).join(' · ')}`).join('<br>') || '<span class="desc">넓힐 용어 없음</span>';
+    const top = r.top ? `<b>1순위</b> · ${esc(r.top.where)} <b>${esc(r.top.title)}</b>${r.top.define ? ' <span class="chip c-amber">펌웨어 추가</span>' : ''}<div class="desc" style="margin:2px 0 0">${esc(r.top.snippet)}</div>`
+      : '<b>1순위</b> · <span class="desc">관련 결과 없음 → 용어를 추가해 보세요</span>';
+    $('gtRes').innerHTML = `<div class="gres"><b>넓힌 검색어</b><div style="margin:4px 0 8px">${m}</div>${top}</div>`;
+  } catch (e) { if (e.message !== '401') $('gtRes').innerHTML = `<div class="gres" style="color:var(--red)">${esc(e.message)}</div>`; }
+}
+$('gtBtn').onclick = gTest; $('gtQ').onkeydown = e => { if (e.key === 'Enter') gTest(); };
+
 $('loginBtn').onclick = login; $('pw').onkeydown = e => { if (e.key === 'Enter') login(); };
 $('logout').onclick = () => logout();
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
-  ['ai', 'docs', 'products', 'lists'].forEach(k => $('tab-' + k).classList.toggle('hide', t.dataset.tab !== k));
+  ['ai', 'docs', 'products', 'lists', 'gloss'].forEach(k => $('tab-' + k).classList.toggle('hide', t.dataset.tab !== k));
+  if (t.dataset.tab === 'gloss') loadGloss();
   if (t.dataset.tab === 'products') renderProducts();
 });
 document.querySelectorAll('#role button').forEach(b => b.onclick = () => document.querySelectorAll('#role button').forEach(x => x.classList.toggle('on', x === b)));

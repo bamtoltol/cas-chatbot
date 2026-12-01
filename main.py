@@ -75,6 +75,12 @@ def chat(req: ChatRequest, request: Request, authorization: str | None = Header(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"처리 중 오류: {e}")
     result["user"] = {"name": who["name"], "verified": who["verified"]}
+    if req.question.strip() and not result.get("found") and not result.get("catalog"):
+        try:                                       # 관리 페이지 '못 찾은 질문' (용어 추가 후보)
+            import glossary
+            glossary.log_missed(req.question, req.product)
+        except Exception as e:
+            print(f"⚠ 못 찾은 질문 기록 실패: {e}")
 
     # 근거 페이지·그림마다 이미지 전체 주소 추가 → 화면에서 <img src="..."> 로 바로 표시
     base = str(request.base_url).rstrip("/")
