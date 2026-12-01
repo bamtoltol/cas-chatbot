@@ -633,8 +633,9 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
             same = [h for h in hits if any(re.search(rf"(메뉴코드|MENU|Menu|menu)\s*{n}(?!\d)", h["text"]) for n in nums)]
             other = [h for h in hits if h not in same][:1]
             hits = front + same[:2] + other + rest
-        else:
-            hits = hits[:max(2, TOP_K - len(add))] + rest
+        else:       # 콕 집진 않았지만 관련 있는 기능 매뉴얼 항목 → 맨 앞에 (AI 가 사용자 매뉴얼 쪽만 보고 '없음'이라 하지 않게)
+            lead = [h for h in rest if any(h["notion"] is x[1] for x in main)]
+            hits = lead + hits[:max(2, TOP_K - len(add))] + [h for h in rest if h not in lead]
     return hits
 
 
