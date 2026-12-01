@@ -46,6 +46,14 @@ def code_label(e: dict) -> str:
     return (c[1:] + "번") if c.startswith("K") else c
 
 
+def full_label(e: dict) -> str:
+    """답변·안내용 이름표: 기능키 129번 / M1872 / P535 / (디파인은 번호 없음)"""
+    c = (e.get("code") or "").upper()
+    if c.startswith("K"):
+        return f"기능키 {c[1:]}번"
+    return c
+
+
 def clean_title(t: str) -> str:
     """'메시지 표시시간(0.1s)' → '메시지표시시간' (괄호·공백 제거, 메세지/메시지 통일) — 정확한 이름 비교용"""
     t = re.sub(r"[\(\[（].*?[\)\]）]", "", t or "")
@@ -108,7 +116,8 @@ def summary() -> dict:
 # ── 가져오기 ─────────────────────────────────────
 def entry_text(e: dict) -> str:
     """검색·답변에 쓰는 글 (머리말 + 본문)"""
-    head = [f"[{KIND_LABEL.get(e['kind'], e['kind'])} {e.get('code', '')}] {e.get('title', '')}"
+    lbl = full_label(e) or KIND_LABEL.get(e['kind'], e['kind'])
+    head = [f"[{lbl if lbl.startswith('기능키') else (KIND_LABEL.get(e['kind'], e['kind']) + ' ' + lbl).strip()}] {e.get('title', '')}"
             + (f" ({e['title_en']})" if e.get("title_en") else "")
             + (f" / {e['title_ko']}" if e.get("title_ko") and e.get("title_ko") != e.get("title") else "")]
     if e.get("models"):
@@ -337,6 +346,8 @@ def search(query: str, question: str, pool: list, top_k: int, keyword_score, emb
                                  for i, e in pool], [{"id": "t:" + e["id"], "_t": " ".join(e.get(k) or "" for k in ("title", "title_ko", "title_en", "code"))}
                                                      for _, e in pool], text_key="_t")
     score = score + 0.4 * title_kw
+    if re.search(r"키|버튼|\bkey\b", question or "", re.I):     # '…하는 키' 질문 → 기능키 항목 가산
+        score = score + np.array([0.3 if e.get("kind") == "key" else 0.0 for _, e in pool])
     codes = codes_in(question)
     q = clean_title(question)
     # 이름이 질문에 그대로 들어 있으면(괄호 속 단위 등은 빼고 비교) 가장 먼저

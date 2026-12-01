@@ -21,6 +21,8 @@ TIMEOUT_SEC = 60           # 한 번 요청에 최대 대기 시간(초)
 TOTAL_BUDGET_SEC = 100     # 모든 재시도/대체 모델을 합친 최대 시간(초)
 
 _client = None
+_cooldown = {}             # 모델 → 이 시각까지 건너뜀 (계속 실패하는 모델을 매 질문마다 기다리지 않게)
+COOLDOWN_SEC = 300
 
 
 def get_client():
@@ -53,6 +55,9 @@ def generate(contents, config=None, verbose=True, budget=None, models=None):
     - 전체 TOTAL_BUDGET_SEC 초를 넘기면 중단
     """
     models = models or ([GEMINI_MODEL] + [m for m in FALLBACK_MODELS if m != GEMINI_MODEL])
+    now = time.time()
+    ready = [m for m in models if _cooldown.get(m, 0) <= now]
+    models = ready or models          # 전부 쉬는 중이면 원래 순서대로 다시 시도
     budget = budget or TOTAL_BUDGET_SEC
     start = time.time()
     last_err = None
@@ -71,6 +76,7 @@ def generate(contents, config=None, verbose=True, budget=None, models=None):
                 if code is None and ("timeout" in str(e).lower() or "timed out" in str(e).lower()):
                     code = 504
                 if code in (404, 504):
+                    _cooldown[model] = time.time() + COOLDOWN_SEC
                     if verbose:
                         print(f"  ⚠ {model}: {'사용할 수 없는 모델' if code == 404 else '응답 시간 초과'}({code}) → 다음 모델로")
                     break
@@ -81,8 +87,9 @@ def generate(contents, config=None, verbose=True, budget=None, models=None):
                     time.sleep(wait)
                     continue
                 if code in (429, 500, 503):
+                    _cooldown[model] = time.time() + COOLDOWN_SEC
                     if verbose:
-                        print(f"  ⚠ {model}: 계속 실패 → 대체 모델로 전환")
+                        print(f"  ⚠ {model}: 계속 실패 → 대체 모델로 전환 ({COOLDOWN_SEC // 60}분간 건너뜀)")
                     break
                 raise  # 키 오류(400/401/403) 등은 바로 알려줌
     raise RuntimeError(f"모든 모델 호출 실패. 잠시 후 다시 시도하세요. 마지막 오류: {last_err}")

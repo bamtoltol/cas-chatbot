@@ -594,7 +594,9 @@ def notion_hit(i, e, score, role):
         text = f"[디파인 기능] 이 기능은 특정 디파인({e.get('define') or '전용 펌웨어'})을 사용하는 기능입니다.\n" + text
     elif e.get("is_define"):
         text = "[펌웨어 추가 기능] 일부 펌웨어에만 있는 기능\n" + DEFINE_NAME.sub("", text).replace(", 디파인", "").replace("지역: 디파인\n", "")
-    title = f"{notion_kb.KIND_LABEL.get(e['kind'], '')} {e.get('code', '')} {e.get('title', '')}".strip()
+    lbl = notion_kb.full_label(e)
+    title = (f"{lbl} {e.get('title', '')}" if lbl.startswith("기능키")
+             else f"{notion_kb.KIND_LABEL.get(e['kind'], '')} {lbl} {e.get('title', '')}").strip()
     return dict(page=i + 1, gpage=notion_kb.OFFSET + i + 1, printed_page=e.get("code") or "", title=title,
                 text=text, score=round(score, 3), manual_id=notion_kb.MANUAL_ID, manual_name=notion_kb.MANUAL_NAME,
                 doc_type="notion", is_toc=False, notion=e)
@@ -977,7 +979,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         }
     if ctx.get("restricted_named") or ctx.get("other_model_named"):
         e = ctx.get("restricted_named") or ctx["other_model_named"]
-        name = f"{notion_kb.code_label(e)} {e.get('title', '')}".strip()
+        name = f"{notion_kb.full_label(e)} {e.get('title', '')}".strip()
         if ctx.get("restricted_named"):
             msg, reason, esc = RESTRICTED_MSG, "상위 권한 전용 기능", True
         else:
@@ -1043,12 +1045,18 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     if role != "rnd":   # 디파인 이름·문구는 R&D 에게만
         answer_text = re.sub(r"[^\n.]*특정 디파인\([^)]*\)[^\n.]*\.?\s*", "", answer_text).strip()
     answer_text = answer_text.replace("(노션)", "").replace("노션", "기능 매뉴얼")
+    # 서버 안의 기능키 표시(K129)가 답변에 섞이면 사람이 읽는 이름으로 (기능키 129번 / Function Key 129)
+    ko_ans = is_korean(question)
+    answer_text = re.sub(r"(기능키\s*)?(?<![A-Za-z0-9])K(\d{1,3})(?![0-9])(\s*번)?",
+                         lambda m: f"기능키 {m.group(2)}번" if ko_ans else f"Function Key {m.group(2)}", answer_text)
+    answer_text = re.sub(r"(?i)function\s*key\s*(Function Key \d+)", r"\1", answer_text)
     board_user = role == "user" and any(p["type"] == "board" for p in photos)
 
     prerequisites = notion_prereqs([h for h in hits if h.get("doc_type") == "notion" and h["gpage"] in used_pages],
                                    notion, role, manuals)
     if prerequisites and result.found:   # 접힘 칸이 있으면 첫 줄에 한 문장 (번호는 접힘 칸과 똑같이)
-        names = ", ".join(p["code"] for p in prerequisites)
+        names = ", ".join(("기능키 " + p["code"][1:] + "번") if p["code"].upper().startswith("K") else p["code"]
+                          for p in prerequisites)
         lead = (f"먼저 {names} 설정이 필요합니다 (아래 '먼저 필요한 설정' 참고)" if is_korean(question)
                 else f"{names} must be set up first (see 'Required settings' below)")
         answer_text = lead + "\n" + answer_text
