@@ -68,12 +68,19 @@ def chat(req: ChatRequest, request: Request, authorization: str | None = Header(
     if not req.question.strip() and not images:
         raise HTTPException(status_code=400, detail="문의 내용이나 사진을 입력해주세요.")
     who = resolve_role(authorization)          # 로그인 토큰 → 실제 권한 (없으면 User)
-    try:
-        result = answer(req.question, product=req.product, model=req.model,
-                        country=req.country, firmware=req.firmware,
-                        revision=req.revision, role=who["role"], images=images)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"처리 중 오류: {e}")
+    result = None
+    for attempt in range(2):       # 일시 오류(동시 요청 몰림 등)는 한 번 더 시도
+        try:
+            result = answer(req.question, product=req.product, model=req.model,
+                            country=req.country, firmware=req.firmware,
+                            revision=req.revision, role=who["role"], images=images)
+            break
+        except Exception as e:
+            print(f"⚠ /chat 처리 오류 (시도 {attempt + 1}): {e}")
+            if attempt == 1:
+                raise HTTPException(status_code=500, detail=f"처리 중 오류: {e}")
+            import time as _t
+            _t.sleep(1.5)
     result["user"] = {"name": who["name"], "verified": who["verified"]}
     if req.question.strip() and not result.get("found") and not result.get("catalog"):
         try:                                       # 관리 페이지 '못 찾은 질문' (용어 추가 후보)

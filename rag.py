@@ -275,7 +275,15 @@ _embed_cache = {}
 def embed_query(query: str):
     """같은 질문은 한 번만 임베딩 (문서 여러 개를 검색해도 API 호출 1번 → 분당 호출 한도 절약)"""
     if query not in _embed_cache:
-        res = get_client().models.embed_content(model=EMBED_MODEL, contents=[query])
+        for attempt in range(3):     # 동시에 몰릴 때 사용량 제한(429)·혼잡(503) → 잠깐 쉬고 다시
+            try:
+                res = get_client().models.embed_content(model=EMBED_MODEL, contents=[query])
+                break
+            except Exception as e:
+                if attempt == 2:
+                    raise
+                print(f"⚠ 임베딩 실패 → {1 + attempt}초 후 재시도: {e}")
+                time.sleep(1 + attempt)
         v = np.array(res.embeddings[0].values, dtype=np.float32)
         if len(_embed_cache) > 200:
             _embed_cache.clear()
@@ -344,7 +352,7 @@ RESTRICTED_MSG = ("문의하신 내용은 상위 권한 전용 문서에 있어 
 SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
 규칙:
 1. 반드시 [문서 발췌] 안의 내용만 근거로 답한다. 발췌에 없는 메뉴코드, 수치, 절차를 지어내지 않는다.
-2. 답변은 사용자가 질문한 언어로 쓴다(한국어 질문 → 한국어, 영어 질문 → 영어). 문서가 다른 언어여도 질문 언어로 옮겨 설명한다.
+2. 답변은 [답변 언어]로 쓴다(한국어 질문 → 한국어, 영어 질문 → 영어, 번호만 쓴 질문 → 한국어). 문서가 다른 언어여도 그 언어로 옮겨 설명한다.
    사용자가 바로 따라 할 수 있게 번호 단계로 짧게 쓴다. 메뉴코드(예: MENU 1732)는 그대로 표기한다.
    - 첫 줄은 한 문장 요약, 그다음 "1. ", "2. " 단계는 반드시 각각 새 줄(\n)에서 시작한다.
    - 그림 표시 {{그림:ID}} 는 문장 안에 넣지 말고 반드시 단독 한 줄로 쓴다.
@@ -432,6 +440,8 @@ def generate_answer(question: str, ctx: dict, hits: list):
 [디파인 기능 안내]: {ctx.get('define') or '없음'}
 [용어 풀이]: {terms or '없음'}
 
+[답변 언어]: {'한국어' if is_korean(question) else 'English'}
+
 [문의 내용]
 {question}
 
@@ -447,7 +457,14 @@ def generate_answer(question: str, ctx: dict, hits: list):
             response_schema=GeminiAnswer,
         ),
     )
-    parsed = res.parsed if res.parsed is not None else GeminiAnswer(**json.loads(res.text))
+    try:
+        parsed = res.parsed if res.parsed is not None else GeminiAnswer(**json.loads(res.text))
+    except Exception as e:     # 응답이 잘리거나 형식이 깨짐 → 한 번 더 요청
+        print(f"⚠ 답변 형식 오류 → 다시 요청: {e}")
+        res, used_model = generate(contents=prompt, config=types.GenerateContentConfig(
+            system_instruction=SYSTEM_PROMPT, temperature=0.2,
+            response_mime_type="application/json", response_schema=GeminiAnswer))
+        parsed = res.parsed if res.parsed is not None else GeminiAnswer(**json.loads(res.text))
     return parsed, used_model
 
 
@@ -765,8 +782,16 @@ def add_protocol_pages(hits: list, manuals: list, question: str) -> list:
     return front + hits + back
 
 
+_CODE_TOKEN = re.compile(r"(?i)\b(?:m|menu|p|key)?\s*-?\s*\d{1,4}\b")
+
+
 def is_korean(text: str) -> bool:
-    return bool(re.search(r"[가-힣]", text or ""))
+    """답변 언어: 한글이 있으면 한국어. 번호만 쓴 질문(P526, M1873)도 한국어.
+    번호를 뺀 나머지에 영어 단어가 있을 때만 영어 (예: 'How do I change the date format?')"""
+    t = text or ""
+    if re.search(r"[가-힣]", t):
+        return True
+    return not re.search(r"[A-Za-z]{2,}", _CODE_TOKEN.sub(" ", t))
 
 
 def _ask(code_lbl: str, name: str, question: str) -> str:

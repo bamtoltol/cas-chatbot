@@ -64,7 +64,8 @@ def detect(question: str):
 
 
 def _lang(question: str) -> str:
-    return "ko" if re.search(r"[가-힣]", question or "") else "en"
+    from rag import is_korean          # 번호만 쓴 질문(M1873)도 한국어
+    return "ko" if is_korean(question) else "en"
 
 
 def _q(code: str, name: str, lang: str, kind: str) -> str:
