@@ -591,7 +591,8 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
     """노션 검색 결과(최대 2개)를 붙이고, 디파인·권한 밖 항목이 더 잘 맞으면 그 사실만 ctx 에 표시
     - 질문이 번호·이름으로 콕 집은 노션 항목이 있으면 그 항목을 맨 앞에, 사용자 매뉴얼 발췌는 같은 메뉴 쪽 위주로 줄임
     - 그 항목의 '먼저 필요한 설정' 항목은 본문 발췌에서 빼고 접힘 칸으로만 보여줌"""
-    s = lambda pool, k: notion_kb.search(query, question, pool, k, keyword_score, embed_query)
+    q_terms = glossary.expand(question, _PRODUCT.get(), count=False)
+    s = lambda pool, k: notion_kb.search(query, question, pool, k, keyword_score, embed_query, q_terms)
     found = [x for x in s(notion["normal"], 3) if x[3]]          # 관련 있는 것만
     codes = notion_kb.codes_in(question)
     d = [x for x in s(notion["define"], 1) if x[3]]
@@ -645,7 +646,7 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
             other = [h for h in hits if h not in same][:1]
             hits = front + same[:2] + other + rest
         else:       # 콕 집진 않았지만 관련 있는 기능 매뉴얼 항목 → 맨 앞에 (AI 가 사용자 매뉴얼 쪽만 보고 '없음'이라 하지 않게)
-            lead = [h for h in rest if any(h["notion"] is x[1] for x in main)]
+            lead = [h for h in rest if any(h["notion"] is x[1] for x in main) and notion_kb.SURE.get(h["notion"]["id"])]
             hits = lead + hits[:max(2, TOP_K - len(add))] + [h for h in rest if h not in lead]
     return hits
 

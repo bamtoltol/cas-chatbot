@@ -434,7 +434,7 @@ def glossary_test(body: GlossaryTest, x_admin_token: str | None = Header(default
     pools = rag.notion_pools(body.product, "", "", "rnd")
     pool = pools["normal"] + pools["restricted"]
     if pool:
-        r = notion_kb.search(expanded, q, pool, 1, rag.keyword_score, rag.embed_query)
+        r = notion_kb.search(expanded, q, pool, 1, rag.keyword_score, rag.embed_query, expanded)
         if r and r[0][3]:
             e = r[0][1]
             body_txt = notion_kb.section(e, "기능 설명") or (e.get("text") or "")

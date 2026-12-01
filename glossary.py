@@ -32,6 +32,9 @@ DEFAULT_EXTRA = [
     {"term": "HRI", "expand": ["바코드 아래 숫자", "사람이 읽는 문자"], "product": "Label Scale", "bidir": False},
     {"term": "괄호", "expand": ["bracket", "( )"], "product": "Label Scale", "bidir": True},
     {"term": "화폐 기호", "expand": ["화폐 단위", "통화 기호", "$", "달러 표시", "Price Output Format"], "product": "Label Scale", "bidir": True},
+    {"term": "Z리포트", "expand": ["Z-Report", "Z report", "Z 정산", "Z1 Report", "Z2 Report"], "product": "Label Scale", "bidir": True},
+    {"term": "X리포트", "expand": ["X-Report", "X report", "X 정산"], "product": "Label Scale", "bidir": True},
+    {"term": "단가 변경", "expand": ["단가 입력", "Unit Price Change", "단가 수정"], "product": "Label Scale", "bidir": True},
     {"term": "물류 바코드", "expand": ["GS1", "로지스틱스", "logistics barcode"], "product": "Label Scale", "bidir": False},
 ]
 SEED_VERSION = 2       # DEFAULT_EXTRA 에 새 기본 용어를 넣으면 올림 → 이미 만든 서버 사전에도 빠진 것만 한 번 추가

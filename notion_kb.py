@@ -270,14 +270,56 @@ def codes_in(question: str) -> set:
     return out
 
 
-def search(query: str, question: str, pool: list, top_k: int, keyword_score, embed_query):
-    """pool: [(번호, 항목)] → [(번호, 항목, 점수)] 점수순"""
+_idf_cache = {"key": None, "idf": {}, "feats": {}}
+SURE = {}          # 항목 id → 마지막 검색에서 '확실히 관련 있음' 여부
+
+
+def _features(text: str) -> set:
+    t = (text or "").lower()
+    f = set(re.findall(r"[a-z0-9/]{2,}", t))
+    for w in re.findall(r"[가-힣]+", t):
+        f.update(w[i:i + 2] for i in range(len(w) - 1))
+    return f
+
+
+def _weighted_kw(query: str, pool: list, entries: list, text_key: str = "") -> np.ndarray:
+    """흔한 말(어떻게·하려면·설정)보다 드문 말(단가·숫자키·Z-Report)에 무게를 둔 키워드 점수 (순서 정하기용)"""
+    if text_key:     # 이름만 비교: 무게(드문 정도)는 기능 매뉴얼 전체 본문 기준 그대로
+        _weighted_kw(query, pool[:1], load()[0]) if pool else None
+        idf = _idf_cache["idf"]
+        top = float(np.log((len(load()[0]) + 1) / 0.5))
+        q = _features(query)
+        w = {f: idf.get(f, top) for f in q}
+        tot = sum(w.values()) or 1.0
+        return np.array([sum(v for f, v in w.items() if f in _features(e[text_key])) / tot for _, e in pool])
+    key = (id(entries), len(entries))
+    if _idf_cache["key"] != key:
+        feats = {e["id"]: _features(entry_text(e)) for e in entries}
+        df = {}
+        for fs in feats.values():
+            for f in fs:
+                df[f] = df.get(f, 0) + 1
+        n = max(1, len(entries))
+        _idf_cache.update(key=key, feats=feats, idf={f: float(np.log((n + 1) / (c + 0.5))) for f, c in df.items()})
+    idf, feats = _idf_cache["idf"], _idf_cache["feats"]
+    q = _features(query)
+    top = float(np.log((len(entries) + 1) / 0.5))
+    w = {f: idf.get(f, top) for f in q}       # 흔한 말일수록 가볍게 (기능 매뉴얼에 없는 말은 가장 무겁게 → 못 맞추면 감점)
+    tot = sum(w.values()) or 1.0
+    return np.array([sum(v for f, v in w.items() if f in feats.get(e["id"], ())) / tot for _, e in pool])
+
+
+def search(query: str, question: str, pool: list, top_k: int, keyword_score, embed_query, question_terms: str = ""):
+    """pool: [(번호, 항목)] → [(번호, 항목, 점수)] 점수순
+    question_terms: 질문 + 용어 사전으로 넓힌 말 (예: 'Z리포트' → 'Z-Report') → 관련 여부 판단에도 씀"""
     entries, vecs = load()
     if not pool:
         return []
     idx = [i for i, _ in pool]
     raw_kw = np.array([keyword_score(question, entry_text(e)) for _, e in pool])   # 원래 질문 기준 일치 비율(0~1+)
-    kw = np.array([keyword_score(query, entry_text(e)) for _, e in pool])
+    if question_terms and question_terms != question:
+        raw_kw = np.maximum(raw_kw, [keyword_score(question_terms, entry_text(e)) for _, e in pool])
+    kw = _weighted_kw(query, pool, entries)
     if kw.max() > 0:
         kw = kw / kw.max()
     score = kw
@@ -289,6 +331,12 @@ def search(query: str, question: str, pool: list, top_k: int, keyword_score, emb
             score = 0.6 * sem + 0.4 * kw
         except Exception as e:
             print(f"⚠ 노션 임베딩 검색 실패 → 키워드만: {e}")
+    # 항목 이름(한글·영문)에 질문의 드문 말이 들어 있으면 가산 (같은 점수일 때 '바코드 …' 항목이 '바코드' 질문에 먼저)
+    tq = question_terms or question
+    title_kw = _weighted_kw(tq, [(i, {"id": "t:" + e["id"], "_t": " ".join(e.get(k) or "" for k in ("title", "title_ko", "title_en", "code"))})
+                                 for i, e in pool], [{"id": "t:" + e["id"], "_t": " ".join(e.get(k) or "" for k in ("title", "title_ko", "title_en", "code"))}
+                                                     for _, e in pool], text_key="_t")
+    score = score + 0.4 * title_kw
     codes = codes_in(question)
     q = clean_title(question)
     # 이름이 질문에 그대로 들어 있으면(괄호 속 단위 등은 빼고 비교) 가장 먼저
@@ -312,6 +360,9 @@ def search(query: str, question: str, pool: list, top_k: int, keyword_score, emb
         code = (pool[j][1].get("code") or "").upper()
         relevant = (code in codes and (named[j] or code not in named_codes)) or named[j] \
             or raw_kw[j] >= 0.4 or raw_sem[j] >= SEM_MIN
+        # 확신도: 번호·이름이 맞거나, 의미가 가깝거나, 드문 말까지 맞음 → 답변 자료 맨 앞에 둘 만한 항목
+        SURE[pool[j][1]["id"]] = bool((code in codes and (named[j] or code not in named_codes)) or named[j]
+                                      or raw_sem[j] >= SEM_MIN or raw_kw[j] >= 0.5)
         out.append((pool[j][0], pool[j][1], float(score[j]), bool(relevant)))
     return out
 
