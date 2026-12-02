@@ -312,6 +312,27 @@ async def notion_upload(file: UploadFile = File(...), x_admin_token: str | None 
                                    f"가져오는 중입니다. 사진 주소는 1시간만 유효해서 지금 바로 내려받습니다."}
 
 
+class NotionSyncBody(BaseModel):
+    dry_run: bool = True     # True: 미리보기만 (저장 안 함)
+    force: bool = False      # True: 안 바뀐 항목도 다시 읽기 (사진 다시 받기 포함)
+
+
+@router.post("/admin/notion/sync")
+def notion_sync_start(body: NotionSyncBody, x_admin_token: str | None = Header(default=None)):
+    """노션 '저울 기능 매뉴얼 DB'를 서버가 직접 읽어 옴 (NOTION_TOKEN 필요)"""
+    _check(x_admin_token)
+    import notion_kb
+    import notion_sync
+    if not notion_sync.token():
+        raise HTTPException(400, "Railway 환경변수 NOTION_TOKEN 이 없습니다. 노션 내부 연결 시크릿을 넣어 주세요.")
+    if not storage.PRIVATE_DIR:
+        raise HTTPException(400, "PRIVATE_DIR(Railway Volume)이 없어 저장할 수 없습니다.")
+    if notion_kb._lock.locked() or not notion_sync.start(body.dry_run, body.force):
+        raise HTTPException(409, "노션 가져오기를 이미 처리하는 중입니다. 잠시 후 다시 눌러 주세요.")
+    return {"ok": True, "message": "노션에서 " + ("미리보기를 만드는 중입니다 (저장 안 함)." if body.dry_run
+                                               else "바뀐 항목을 가져오는 중입니다.")}
+
+
 # ── 목록 설정: 문서 유형 · 지역 · 언어 ─────────
 def _list_usage():
     """항목별 문서 수 (공개 + 내부). 지역 칸은 'KR;JP' 처럼 여러 개일 수 있음"""

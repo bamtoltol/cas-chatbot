@@ -110,7 +110,16 @@ def summary() -> dict:
     return {"count": len(entries), "by_kind": {KIND_LABEL.get(k, k): n for k, n in by.items()},
             "images": sum(len(e.get("images", [])) for e in entries),
             "images_missing": sum(1 for e in entries for im in e.get("images", []) if not im.get("saved")),
-            "searchable": vecs is not None, "last": meta, "status": STATUS, "embed": _embed_info()}
+            "searchable": vecs is not None, "last": meta, "status": STATUS, "embed": _embed_info(),
+            "sync": _sync_info()}
+
+
+def _sync_info() -> dict:
+    try:
+        import notion_sync
+        return {"ready": bool(notion_sync.token()), **notion_sync.SYNC}
+    except Exception as e:
+        return {"ready": False, "state": f"오류: {e}"}
 
 
 def _embed_info() -> dict:

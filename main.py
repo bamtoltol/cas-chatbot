@@ -197,6 +197,8 @@ def warm_image_ai():
             from admin import train_router       # 이관 AI가 없거나 학습 데이터가 바뀌었으면 자동 학습
             train_router()
     threading.Thread(target=run, daemon=True).start()
+    import notion_sync
+    notion_sync.auto_loop()                        # NOTION_SYNC_HOURS 가 있으면 노션 자동 가져오기
 
 
 @app.post("/classify")
