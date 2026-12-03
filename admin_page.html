@@ -849,17 +849,43 @@ function renderFb() {
       <span class="chip ${x.helpful ? 'c-green' : 'c-red'}">${x.helpful ? '예' : '아니요'}</span>
       <b style="color:var(--ink)">${esc(x.question)}</b>
       <span style="color:var(--muted)">${esc(x.at)} · ${esc(x.model || x.product)} · ${esc(x.country)} · ${esc(x.role)}</span>
-      ${x.helpful ? '' : `<button class="btn" style="margin-left:auto;padding:3px 10px" data-fb="${x.id}" data-done="${x.done ? 0 : 1}">${x.done ? '되돌리기' : '처리 완료'}</button>`}</div>
+      ${x.helpful ? '' : `<span style="margin-left:auto;display:flex;gap:6px;align-items:center" data-fbbox="${x.id}"><button class="btn" style="padding:3px 10px" data-fb="${x.id}" data-done="${x.done ? 0 : 1}">${x.done ? '되돌리기' : '처리 완료'}</button></span>`}</div>
     ${x.comment ? `<div style="margin-top:4px;color:#b42318">의견: ${esc(x.comment)}</div>` : ''}
     ${x.sources && x.sources.length ? `<div style="margin-top:2px;color:var(--muted)">출처: ${x.sources.map(esc).join(', ')}</div>` : ''}
-    <details style="margin-top:4px"><summary style="cursor:pointer;color:var(--sub)">답변 보기</summary><div style="white-space:pre-wrap;margin-top:4px;color:var(--sub)">${esc(x.answer)}</div></details>
+    <details style="margin-top:4px"><summary style="cursor:pointer;color:var(--sub)">답변 보기</summary><div style="white-space:pre-wrap;margin-top:4px;color:var(--sub)">${fbAnswer(x)}</div></details>
   </div>`).join('') : '<p class="desc">해당하는 피드백이 없어요.</p>';
+}
+function fbAnswer(x) {
+  const urls = x.figure_urls || {};
+  return esc(x.answer).replace(/\{\{그림:([0-9]+-[0-9]+)\}\}/g, (m, id) => urls[id]
+    ? `<a href="${esc(urls[id])}" target="_blank" rel="noopener"><img src="${esc(urls[id])}" alt="그림 ${esc(id)}" style="display:block;max-width:360px;max-height:220px;margin:4px 0;border:1px solid var(--line);border-radius:6px"></a>`
+    : `<span style="color:var(--muted)">[그림 ${esc(id)} — 이 피드백에는 그림 정보가 없어요]</span>`);
 }
 $('fbFil').onclick = e => { const b = e.target.closest('button'); if (!b) return; FBF = b.dataset.v;
   $('fbFil').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderFb(); };
-$('fbList').onclick = async e => { const b = e.target.closest('[data-fb]'); if (!b) return;
-  try { await api('/admin/feedback/done', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: b.dataset.fb, done: b.dataset.done === '1'})}); loadFb(); }
-  catch (err) { if (err.message !== '401') banner(err.message, 'err'); } };
+$('fbList').onclick = async e => {
+  const b = e.target.closest('[data-fb]');
+  if (b) {                                   // 1단계: 비밀번호 입력 칸을 그 자리에 보여 줌
+    const box = b.parentElement;
+    box.innerHTML = `<input type="password" placeholder="관리자 비밀번호" style="width:150px;padding:4px 8px" data-pw>
+      <button class="btn primary" style="padding:3px 10px" data-ok="${b.dataset.fb}" data-done="${b.dataset.done}">${b.dataset.done === '1' ? '처리 완료' : '되돌리기'} 확인</button>
+      <button class="btn" style="padding:3px 10px" data-cancel>취소</button>`;
+    box.querySelector('[data-pw]').focus();
+    return;
+  }
+  if (e.target.closest('[data-cancel]')) { renderFb(); return; }
+  const ok = e.target.closest('[data-ok]');
+  if (!ok) return;                           // 2단계: 서버가 비밀번호를 확인한 뒤에만 처리
+  const pw = ok.parentElement.querySelector('[data-pw]').value;
+  if (!pw) { banner('관리자 비밀번호를 입력해 주세요.', 'err'); return; }
+  try {
+    await api('/admin/feedback/done', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({id: ok.dataset.ok, done: ok.dataset.done === '1', password: pw})});
+    banner(ok.dataset.done === '1' ? '처리 완료로 표시했어요.' : '처리 전으로 되돌렸어요.');
+    loadFb();
+  } catch (err) { if (err.message !== '401') banner(err.message, 'err'); }
+};
+$('fbList').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-pw]')) e.target.parentElement.querySelector('[data-ok]').click(); });
 $('nPrevBtn').onclick = () => startSync(true);
 $('nSyncBtn').onclick = () => startSync(false);
 $('nUpBtn').onclick = () => $('nFile').click();

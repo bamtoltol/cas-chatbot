@@ -32,6 +32,15 @@ def _save(items: list):
     tmp.replace(f)
 
 
+def _figs(figs) -> list:
+    """답변 속 그림 정보만 (주소는 저장하지 않음 — 서명 주소는 1시간만 유효해서 볼 때마다 새로 만듦)"""
+    out = []
+    for f in (figs or [])[:30]:
+        if isinstance(f, dict) and f.get("id") and f.get("manual_id") and f.get("local_id"):
+            out.append({k: str(f[k])[:120] for k in ("id", "manual_id", "local_id")})
+    return out
+
+
 def add(item: dict) -> str:
     if not _file():
         return ""
@@ -43,7 +52,8 @@ def add(item: dict) -> str:
            "comment": (item.get("comment") or "")[:500],
            "product": item.get("product") or "", "model": item.get("model") or "",
            "country": item.get("country") or "", "role": item.get("role") or "",
-           "sources": [str(s)[:80] for s in (item.get("sources") or [])][:6]}
+           "sources": [str(s)[:80] for s in (item.get("sources") or [])][:6],
+           "figures": _figs(item.get("figures"))}
     with _lock:
         items = _load()
         items.append(rec)

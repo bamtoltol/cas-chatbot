@@ -106,6 +106,8 @@ def chat(req: ChatRequest, request: Request, authorization: str | None = Header(
     for pr in result.get("prerequisites", []):       # '먼저 필요한 설정' 접힘 칸의 사진
         for f in pr.get("figures", []):
             f["image_url"] = img_url(base, "notion-image", f["manual_id"], f["local_id"])
+        mp = pr.get("manual_page")                    # 사용자 매뉴얼 그 쪽 전체 그림 ('매뉴얼 쪽 보기')
+        pr["page_image_url"] = img_url(base, "page-image", mp["manual_id"], mp["page"]) if mp else None
     # 응답을 보내기 전에 그림 파일을 미리 만들어 둠 (화면이 요청하는 즉시 표시되도록)
     for f in result.get("figures", []):
         if f["manual_id"] == notion_kb.MANUAL_ID:
@@ -156,6 +158,7 @@ class FeedbackRequest(BaseModel):
     model: str = ""
     country: str = ""
     sources: list = []
+    figures: list = []         # 답변의 figures 그대로 ({id, manual_id, local_id}) → 관리 페이지에서 그림으로 보여 줌
     feedback_id: str = ""      # 이미 보낸 피드백에 의견만 덧붙일 때
 
 

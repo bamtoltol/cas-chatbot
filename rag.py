@@ -421,7 +421,7 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
     (예: "가능합니다. P637 값을 1~8 중 하나로 바꾸면 라벨 가격에 화폐 기호가 찍힙니다." / "M1732에서 라벨 폭·길이를 입력하면 됩니다.").
     found=false 이면 "매뉴얼에서 찾지 못해 기술문의로 확인이 필요합니다." 처럼 쓴다. answer 본문에는 이 결론 문장을 다시 쓰지 않는다.
 22. 참고 사항(③)의 줄은 "주의: …" 또는 "참고: …"로 시작한다. 잘못 설정하면 문제가 생기는 내용(깨짐·잘림·덮어씀·삭제·초기화·재시작·안 됨·
-    오류)은 "주의:", 알아 두면 좋은 정보(다른 설정과의 관계·동작 방식)는 "참고:". 한 줄에 하나씩, 노션 참고 사항에 없는 내용은 지어내지 않는다.
+    오류·"○○해야 한다"처럼 안 하면 출력이 잘리거나 안 나오는 조건, 예: "Total Price 칸을 늘려야 한다")은 "주의:", 알아 두면 좋은 정보(다른 설정과의 관계·동작 방식)는 "참고:". 한 줄에 하나씩, 줄 앞에 "-"·번호를 붙이지 않는다. 노션 참고 사항에 없는 내용은 지어내지 않는다.
 """.replace("@RESTRICTED@", RESTRICTED_MSG.replace("\n", " ")).replace("@DEFINE@", DEFINE_MSG.replace("\n", " "))
 
 
@@ -514,6 +514,61 @@ STEP_MATCH_MIN = 0.35   # 단계 문장과 그림 주변 설명이 이 비율 �
 MAX_FIGURES = 8
 
 
+def path_leaf(text: str) -> str:
+    """'메뉴 → 8.저울설정 → 6.테스트 → 8.통신테스트' 의 마지막 칸 '통신테스트' (메뉴 경로가 없으면 '')"""
+    if "→" not in (text or ""):
+        return ""
+    last = re.split(r"\s*→\s*", text.split(")")[0] if text.strip().startswith("(") else text)[-1]
+    last = re.sub(r"^[\s\d.]+", "", last)
+    return re.sub(r"[\s\])）.,/].*$", "", last).strip()
+
+
+def leaf_conflict(step: str, context: str) -> bool:
+    """단계와 그림 설명 둘 다 메뉴 경로가 있는데 마지막 메뉴가 다르면 다른 화면 (예: 통신테스트 단계에 메모리정보 그림)"""
+    a, b = path_leaf(step), path_leaf(context)
+    return bool(a and b and a != b and a not in b and b not in a)
+
+
+NOTE_PREFIX = re.compile(r"^[ \t]*(?:[-•*·]|\d+\.)[ \t]*(주의|참고|Caution|Note)[ \t]*[:：]", re.M | re.I)
+
+
+def tidy_sections(answer_text: str, drop_menu_heading: bool) -> str:
+    """새 답변 화면용 정리
+    - '- 참고: …' / '- 주의: …' → '참고: …' / '주의: …' (화면이 줄 맨 앞 '주의:'·'참고:'로 색 상자를 만듦)
+    - 파라미터·기능키 답이면 '① 메뉴 설명' 제목 줄만 뺌 (내용은 남김)
+    - ② 제목 바로 아래 몰린 그림(기능 설명 사진)은 ② 제목 앞(설명 쪽)으로 옮김"""
+    t = NOTE_PREFIX.sub(lambda m: m.group(1).capitalize() + ":" if m.group(1).isascii() else m.group(1) + ":", answer_text)
+    if drop_menu_heading:
+        t = re.sub(r"^[ \t]*\**①[^\n]*\n?", "", t, flags=re.M)
+    lines = t.split("\n")
+    for i, ln in enumerate(lines):
+        if re.match(r"^[ \t]*\**②", ln):
+            j = i + 1
+            while j < len(lines) and (not lines[j].strip() or (FIG_MARK.search(lines[j]) and lines[j].strip() == FIG_MARK.search(lines[j]).group(0))):
+                j += 1
+            figs = [x for x in lines[i + 1:j] if x.strip()]
+            if figs and j < len(lines) and re.match(r"^\s*1\.", lines[j]):
+                lines = lines[:i] + figs + [lines[i]] + lines[j:]
+            break
+    return "\n".join(lines)
+
+
+def drop_mismatched_figures(answer_text: str, fig_map: dict) -> tuple[str, list]:
+    """AI 가 단계 아래 붙인 그림 중, 그림 설명의 메뉴 경로가 단계의 메뉴 경로와 다른 것은 뺌"""
+    lines, out, dropped, step = answer_text.split("\n"), [], [], ""
+    for line in lines:
+        m = FIG_MARK.search(line)
+        if m and line.strip() == m.group(0):
+            f = fig_map.get(m.group(1))
+            if f and step and leaf_conflict(step, f.get("context") or ""):
+                dropped.append(m.group(1))
+                continue
+        elif line.strip():
+            step = line.strip()
+        out.append(line)
+    return "\n".join(out), dropped
+
+
 def attach_step_figures(answer_text: str, used: list, candidates: list):
     """답변을 줄(단계) 단위로 보면서, 그림이 없는 단계에 내용이 맞는 그림을 바로 아래 삽입
     candidates: [{"id": 전역 그림ID, "context": 주변 설명}]"""
@@ -531,7 +586,8 @@ def attach_step_figures(answer_text: str, used: list, candidates: list):
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         if FIG_MARK.search(nxt):
             continue                        # 이미 이 단계 아래에 그림이 있음
-        scored = [(keyword_score(step, c["context"]), c) for c in candidates if c["id"] not in used]
+        scored = [(keyword_score(step, c["context"]), c) for c in candidates
+                  if c["id"] not in used and not leaf_conflict(step, c["context"])]
         scored = [x for x in scored if x[0] >= STEP_MATCH_MIN]
         if not scored:
             continue
@@ -776,12 +832,12 @@ def notion_prereqs(notion_hits, notion, role, manuals):
                     pages, _ = load_index(m["manual_id"])
                     pg = pages[ent["page"] - 1] if 0 < ent["page"] <= len(pages) else None
                     if pg:
-                        txt = re.sub(r"[ \t]+", " ", pg["text"]).strip()
-                        if len(txt) > 900:
-                            txt = txt[:900].rsplit("\n", 1)[0] + " …"
+                        txt = clean_manual_excerpt(pg["text"], code[1:], pg.get("printed_page"))
                         where = f"{m.get('manual_name') or m['manual_id']} {pg.get('printed_page') or ent['page']}쪽"
-                        parts.append(f"[사용자 매뉴얼 · {where}]\n{txt}")
+                        if txt:
+                            parts.append(f"[사용자 매뉴얼 · {where}]\n{txt}")
                         item["source"] = where
+                        item["manual_page"] = {"manual_id": m["manual_id"], "page": ent["page"]}   # 화면: '매뉴얼 쪽 보기' 그림
                     break
                 if parts:
                     item.update(status="ok", body=normalize_layout("\n\n".join(parts)), figures=figs)
@@ -789,6 +845,45 @@ def notion_prereqs(notion_hits, notion, role, manuals):
                     item["body"] = f"{code} 설정이 먼저 필요합니다."
             out.append(item)
     return out
+
+
+PUA = re.compile(r"[\ue000-\uf8ff\ufffd\u25a1\u2610]")      # PDF 글머리 기호가 깨진 글자(□ 등)
+
+
+def clean_manual_excerpt(text: str, num: str, printed_page=None, limit: int = 1200) -> str:
+    """사용자 매뉴얼 한 쪽 원문 → 토글에 넣을 만큼만 깔끔하게
+    - 그 메뉴코드가 나오는 줄부터 다음 '(메뉴코드 …)' 제목 전까지만
+    - 쪽 번호만 있는 줄, 깨진 글머리 기호 제거 / '4. 7.2 바코드' 같은 겹친 번호 정리
+    - '번호 종류 설명' 처럼 머리줄 + 숫자로 시작하는 줄들은 '1 | EAN-13 | 13자리' 표 줄로"""
+    lines = [re.sub(r"[ \t]+", " ", PUA.sub("•", l)).strip() for l in (text or "").split("\n")]
+    lines = [l for l in lines if l and not re.fullmatch(r"\d{1,4}", l) and l != str(printed_page or "")]
+    start = next((i for i, l in enumerate(lines) if re.search(rf"메뉴\s*코드\s*{num}\b|\b{num}\)", l)), 0)
+    out = []
+    for i, l in enumerate(lines[start:]):
+        if i and re.search(r"\(메뉴\s*코드\s*\d{4}", l) and not re.search(rf"\b{num}\b", l):
+            break
+        l = re.sub(r"^\d{1,2}\.\s+(?=\d+\.\d)", "", l)              # '4. 7.2 바코드' → '7.2 바코드'
+        l = re.sub(r"^•\s*•\s*", "• ", l)
+        out.append(l)
+    # 표 모양 줄 → '|' 표
+    res, i = [], 0
+    while i < len(out):
+        head = out[i].split()
+        rows = []
+        j = i + 1
+        while j < len(out) and re.match(r"^\d{1,3}\s+\S", out[j]) and len(out[j]) <= 60:
+            rows.append(out[j]); j += 1
+        if 2 <= len(head) <= 4 and all(len(w) <= 6 for w in head) and len(rows) >= 2:
+            n = len(head)
+            res.append(" | ".join(head))
+            res += [" | ".join(r.split(None, n - 1)) for r in rows]
+            i = j
+            continue
+        res.append(out[i]); i += 1
+    t = "\n".join(res)
+    if len(t) > limit:
+        t = t[:limit].rsplit("\n", 1)[0] + "\n…"
+    return t
 
 
 def prereq_lines(e: dict, code: str) -> str:
@@ -1118,6 +1213,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
             fig_map[gid] = {"id": gid, "page": h["gpage"], "manual_id": h["manual_id"],
                             "local_id": f["id"], "context": f["context"], "full": bool(f.get("full"))}
 
+    answer_text, _dropped = drop_mismatched_figures(answer_text, fig_map)
     figures_used = []
     for fid in FIG_MARK.findall(answer_text):
         if fid in fig_map and fid not in figures_used:
@@ -1149,6 +1245,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     answer_text = re.sub(r"(기능키\s*)?(?<![A-Za-z0-9])K(\d{1,3})(?![0-9])(\s*번)?",
                          lambda m: f"기능키 {m.group(2)}번" if ko_ans else f"Function Key {m.group(2)}", answer_text)
     answer_text = re.sub(r"(?i)function\s*key\s*(Function Key \d+)", r"\1", answer_text)
+    main_n = next((h["notion"] for h in hits if h.get("doc_type") == "notion" and h["gpage"] in used_pages), None)
+    answer_text = tidy_sections(answer_text, bool(main_n and main_n.get("kind") in ("param", "key")))
     # 맨 위 '결론' 한 문장 (본문과 같은 정리: 노션 말·디파인 이름·K코드)
     summary = (getattr(result, "summary", "") or "").strip().replace("노션", "기능 매뉴얼")
     summary = re.sub(r"(기능키\s*)?(?<![A-Za-z0-9])K(\d{1,3})(?![0-9])(\s*번)?",
@@ -1166,12 +1264,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
 
     prerequisites = notion_prereqs([h for h in hits if h.get("doc_type") == "notion" and h["gpage"] in used_pages],
                                    notion, role, manuals)
-    if prerequisites and result.found:   # 접힘 칸이 있으면 첫 줄에 한 문장 (번호는 접힘 칸과 똑같이)
-        names = ", ".join(("기능키 " + p["code"][1:] + "번") if p["code"].upper().startswith("K") else p["code"]
-                          for p in prerequisites)
-        lead = (f"먼저 {names} 설정이 필요합니다 (아래 '먼저 필요한 설정' 참고)" if is_korean(question)
-                else f"{names} must be set up first (see 'Required settings' below)")
-        answer_text = lead + "\n" + answer_text
+    # '먼저 필요한 설정'은 화면 맨 위 접힘 칸으로 보여 주므로 본문에 안내 문장을 따로 붙이지 않음
     used_define = role != "rnd" and result.found and any(
         h.get("doc_type") == "notion" and h["gpage"] in used_pages and h["notion"].get("is_define") for h in hits)
     if role != "rnd":

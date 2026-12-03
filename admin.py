@@ -12,7 +12,7 @@ import threading
 import time
 
 import numpy as np
-from fastapi import APIRouter, File, Form, Header, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse
 from pathlib import Path
 from pydantic import BaseModel
@@ -315,18 +315,34 @@ async def notion_upload(file: UploadFile = File(...), x_admin_token: str | None 
 class FeedbackDone(BaseModel):
     id: str
     done: bool = True
+    password: str = ""         # 잘못 누름 방지: 처리 완료·되돌리기 때 관리자 비밀번호를 한 번 더 받음
 
 
 @router.get("/admin/feedback")
-def feedback_list(x_admin_token: str | None = Header(default=None)):
+def feedback_list(request: Request, x_admin_token: str | None = Header(default=None)):
     _check(x_admin_token)
     import feedback
-    return feedback.listing()
+    from main import img_url                       # 그림 주소(서명 1시간)는 볼 때마다 새로 만듦
+    import notion_kb
+    base = str(request.base_url).rstrip("/")
+    if request.headers.get("x-forwarded-proto") == "https":
+        base = base.replace("http://", "https://", 1)
+    data = feedback.listing()
+    for x in data["items"]:
+        urls = {}
+        for f in x.get("figures") or []:
+            kind = "notion-image" if f["manual_id"] == notion_kb.MANUAL_ID else "figure-image"
+            urls[f["id"]] = img_url(base, kind, f["manual_id"], f["local_id"])
+        x["figure_urls"] = urls
+    return data
 
 
 @router.post("/admin/feedback/done")
 def feedback_done(body: FeedbackDone, x_admin_token: str | None = Header(default=None)):
     _check(x_admin_token)
+    real = os.getenv("ADMIN_TOKEN", "")
+    if not body.password or not __import__("hmac").compare_digest(body.password, real):
+        raise HTTPException(403, "관리자 비밀번호가 맞지 않아요. 처리하지 않았어요.")
     import feedback
     feedback.set_done(body.id, body.done)
     return {"ok": True}
