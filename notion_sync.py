@@ -75,6 +75,36 @@ def query_db(db_id: str) -> list:
         cursor = r.get("next_cursor")
 
 
+TITLE_HINT = {"param": "파라미터", "menu": "저울 메뉴", "define": "디파인", "key": "기능키"}
+
+
+def visible_databases() -> list:
+    """이 토큰으로 읽을 수 있는 데이터베이스 목록 [(id, 제목)] — 연결이 어디에 붙었는지 확인용"""
+    out, cursor = [], None
+    for _ in range(10):
+        body = {"filter": {"property": "object", "value": "database"}, "page_size": 100} | ({"start_cursor": cursor} if cursor else {})
+        r = _api("POST", "/search", body)
+        out += [(d["id"].replace("-", ""), rich(d.get("title"))) for d in r.get("results", [])]
+        if not r.get("has_more"):
+            break
+        cursor = r.get("next_cursor")
+    return out
+
+
+def resolve_dbs(visible: list) -> dict:
+    """기본 ID가 안 보이면 제목으로 찾음 (표를 옮기거나 복제해도 동작)"""
+    ids = {i for i, _ in visible}
+    found = {}
+    for kind, db in DBS.items():
+        if db.replace("-", "") in ids:
+            found[kind] = db
+        else:
+            hit = [i for i, t in visible if TITLE_HINT[kind] in t]
+            if len(hit) == 1:
+                found[kind] = hit[0]
+    return found
+
+
 def children(block_id: str) -> list:
     out, cursor = [], None
     while True:
@@ -272,10 +302,22 @@ def build(dry_run: bool, force: bool) -> dict:
     old, _ = notion_kb.load()
     old_by = {e["id"]: e for e in old}
     seen, new, skipped = set(), [], []
-    counts = {}
-    for kind, db in DBS.items():
+    counts, unreadable = {}, []
+    SYNC["state"] = "읽을 수 있는 표 확인 중"
+    visible = visible_databases()
+    SYNC["visible"] = [t or "(제목 없음)" for _, t in visible][:30]
+    dbs = resolve_dbs(visible)
+    for kind in DBS:
         SYNC["state"] = f"{notion_kb.KIND_LABEL[kind]} 표 읽는 중"
-        rows = query_db(db)
+        try:
+            if kind not in dbs:
+                raise RuntimeError("노션 표를 찾을 수 없습니다")
+            rows = query_db(dbs[kind])
+        except RuntimeError as err:
+            if "찾을 수 없습니다" not in str(err):
+                raise
+            unreadable.append(kind)                           # 이 표만 권한 없음 → 건너뛰고 기존 항목은 그대로 둠
+            continue
         counts[kind] = len(rows)
         for k, page in enumerate(rows, 1):
             if page.get("archived") or page.get("in_trash"):
@@ -311,11 +353,14 @@ def build(dry_run: bool, force: bool) -> dict:
                 if desc and len(desc) <= 30:
                     e["title_ko"] = e["title"] = desc
             new.append(e)
-    removed = [i for i in old_by if i not in seen]
+    if len(unreadable) == len(DBS):
+        seen_t = ", ".join(SYNC["visible"]) or "없음"
+        raise RuntimeError(f"노션 표를 하나도 찾을 수 없습니다 — 연결이 '저울 기능 매뉴얼 DB' 페이지에 추가됐는지 확인 (지금 읽을 수 있는 표: {seen_t})")
+    removed = [i for i in old_by if i not in seen and old_by[i].get("kind") not in unreadable]
     added = [e for e in new if e["id"] not in old_by]
     changed = [e for e in new if e["id"] in old_by]
     lab = lambda e: f"{notion_kb.full_label(e) or notion_kb.KIND_LABEL[e['kind']]} {e.get('title', '')}".strip()
-    summary = {"rows": counts, "added": [lab(e) for e in added], "changed": [lab(e) for e in changed],
+    summary = {"rows": counts, "unreadable": [notion_kb.KIND_LABEL[k] for k in unreadable], "added": [lab(e) for e in added], "changed": [lab(e) for e in changed],
                "removed": [lab(old_by[i]) for i in removed], "skipped": skipped[:200],
                "images": sum(len(e["images"]) for e in new), "dry_run": dry_run, "force": force,
                "at": time.strftime("%Y-%m-%d %H:%M:%S")}

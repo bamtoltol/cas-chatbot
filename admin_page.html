@@ -797,7 +797,7 @@ function renderSync(n) {
       <span class="chip c-green">추가 ${r.added.length}</span> ${lst(r.added)}<br>
       <span class="chip c-blue">수정 ${r.changed.length}</span> ${lst(r.changed)}<br>
       <span class="chip c-red">삭제 ${r.removed.length}</span> ${lst(r.removed)}<br>
-      <span class="chip c-gray">사진 ${r.images}장</span>
+      <span class="chip c-gray">사진 ${r.images}장</span>${r.unreadable && r.unreadable.length ? ` <span class="chip c-amber">못 읽은 표: ${r.unreadable.map(esc).join(', ')}</span> <span style="color:var(--muted)">(연결 권한 없음 · 기존 항목은 그대로 둠)</span>` : ''}
       <details style="margin-top:4px"><summary style="cursor:pointer;color:var(--sub)">싣지 않은 항목 ${r.skipped.length}개 (이유 보기)</summary>
         <div style="max-height:220px;overflow:auto;margin-top:4px">${r.skipped.map(x => `${esc(x.kind)} · ${esc(x.title || '(이름 없음)')} — <span style="color:var(--muted)">${esc(x.why)}</span>`).join('<br>') || '없음'}</div></details></div>`;
   }
