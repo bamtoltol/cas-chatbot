@@ -152,6 +152,7 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
     <button class="tab" data-tab="products">제품·모델</button>
     <button class="tab" data-tab="lists">목록 설정</button>
     <button class="tab" data-tab="gloss">용어 사전</button>
+    <button class="tab" data-tab="fb">피드백 <span class="chip c-red" id="fbBadge" style="display:none;margin-left:4px;padding:0 6px"></span></button>
   </div>
 
   <section id="tab-ai">
@@ -309,6 +310,15 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
       </div>
     </div>
   </section>
+
+  <section id="tab-fb" class="hide">
+    <div class="card">
+      <div class="head" style="margin-bottom:8px"><div><h3>답변 피드백 <span class="desc" id="fbCount" style="font-weight:400"></span></h3>
+        <p class="desc">챗봇 답변 아래 '도움이 됐나요?'에서 <b>아니요</b>를 누른 질문이 여기에 모여요. 고친 뒤 <b>처리 완료</b>를 누르면 목록에서 내려가요.</p></div>
+        <div class="gfil" id="fbFil"><button data-v="open" class="on">처리 전 '아니요'</button><button data-v="no">'아니요' 전체</button><button data-v="all">전체</button></div></div>
+      <div id="fbList" style="font-size:13px"></div>
+    </div>
+  </section>
 </div>
 
 <script>
@@ -391,6 +401,7 @@ async function refresh() {
     const [rt, st, docs] = await Promise.all([api('/admin/router-report'), api('/admin/status'), api('/admin/documents')]);
     renderRouter(rt); renderStatus(st); renderDocs(docs);
     api('/admin/notion').then(renderNotion).catch(() => {});
+    loadFb();
   } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
 }
 function renderStatus(s) {
@@ -760,7 +771,8 @@ $('loginBtn').onclick = login; $('pw').onkeydown = e => { if (e.key === 'Enter')
 $('logout').onclick = () => logout();
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
-  ['ai', 'docs', 'products', 'lists', 'gloss'].forEach(k => $('tab-' + k).classList.toggle('hide', t.dataset.tab !== k));
+  ['ai', 'docs', 'products', 'lists', 'gloss', 'fb'].forEach(k => $('tab-' + k).classList.toggle('hide', t.dataset.tab !== k));
+  if (t.dataset.tab === 'fb') loadFb();
   if (t.dataset.tab === 'gloss') loadGloss();
   if (t.dataset.tab === 'products') renderProducts();
 });
@@ -821,6 +833,33 @@ async function startSync(dry) {
     setTimeout(pollNotion, 1500);
   } catch (err) { if (err.message !== '401') banner(err.message, 'err'); }
 }
+let FB = null, FBF = 'open';
+async function loadFb() {
+  try { FB = await api('/admin/feedback'); } catch (e) { return; }
+  renderFb();
+}
+function renderFb() {
+  if (!FB) return;
+  const c = FB.counts || {};
+  $('fbCount').textContent = `· 예 ${c.yes || 0} · 아니요 ${c.no || 0} (처리 전 ${c.open || 0})`;
+  $('fbBadge').style.display = c.open ? '' : 'none'; $('fbBadge').textContent = c.open || '';
+  const items = (FB.items || []).filter(x => FBF === 'all' || (!x.helpful && (FBF === 'no' || !x.done)));
+  $('fbList').innerHTML = items.length ? items.map(x => `<div style="border-top:1px solid var(--line);padding:10px 2px;${x.done ? 'opacity:.55' : ''}">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span class="chip ${x.helpful ? 'c-green' : 'c-red'}">${x.helpful ? '예' : '아니요'}</span>
+      <b style="color:var(--ink)">${esc(x.question)}</b>
+      <span style="color:var(--muted)">${esc(x.at)} · ${esc(x.model || x.product)} · ${esc(x.country)} · ${esc(x.role)}</span>
+      ${x.helpful ? '' : `<button class="btn" style="margin-left:auto;padding:3px 10px" data-fb="${x.id}" data-done="${x.done ? 0 : 1}">${x.done ? '되돌리기' : '처리 완료'}</button>`}</div>
+    ${x.comment ? `<div style="margin-top:4px;color:#b42318">의견: ${esc(x.comment)}</div>` : ''}
+    ${x.sources && x.sources.length ? `<div style="margin-top:2px;color:var(--muted)">출처: ${x.sources.map(esc).join(', ')}</div>` : ''}
+    <details style="margin-top:4px"><summary style="cursor:pointer;color:var(--sub)">답변 보기</summary><div style="white-space:pre-wrap;margin-top:4px;color:var(--sub)">${esc(x.answer)}</div></details>
+  </div>`).join('') : '<p class="desc">해당하는 피드백이 없어요.</p>';
+}
+$('fbFil').onclick = e => { const b = e.target.closest('button'); if (!b) return; FBF = b.dataset.v;
+  $('fbFil').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); renderFb(); };
+$('fbList').onclick = async e => { const b = e.target.closest('[data-fb]'); if (!b) return;
+  try { await api('/admin/feedback/done', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({id: b.dataset.fb, done: b.dataset.done === '1'})}); loadFb(); }
+  catch (err) { if (err.message !== '401') banner(err.message, 'err'); } };
 $('nPrevBtn').onclick = () => startSync(true);
 $('nSyncBtn').onclick = () => startSync(false);
 $('nUpBtn').onclick = () => $('nFile').click();

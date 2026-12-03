@@ -343,6 +343,7 @@ def search(manual_id: str, query: str, top_k: int = TOP_K,
 # ③ Gemini 답변 생성
 # ─────────────────────────────────────────────
 class GeminiAnswer(BaseModel):
+    summary: str           # 맨 위 '결론' 한 문장 (예: "가능합니다. P637 값을 1~8 중 하나로 바꾸면 됩니다.")
     answer: str            # 사용자에게 보여줄 답변 (마크다운)
     found: bool            # 매뉴얼에서 해결 방법을 찾았는지
     escalate: bool         # 기술문의(연구소/AS) 접수가 필요한지
@@ -393,7 +394,8 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
     "@RESTRICTED@" 라고 안내한 뒤 found=false, escalate=true, escalate_reason="상위 권한 전용 문서에만 있는 내용" 으로 한다.
     권한 제한 문서의 내용·제목은 언급하지 않는다. 발췌로 답할 수 있으면 이 규칙은 무시한다.
 14. [기능 매뉴얼(노션)] 발췌로 답할 때는 아래 소제목을 쓴다.
-    같은 메뉴(메뉴코드)의 사용자 매뉴얼 발췌도 있으면 **① 메뉴 설명**(사용자 매뉴얼 내용)을 먼저,
+    질문한 바로 그 메뉴(같은 메뉴코드)의 사용자 매뉴얼 발췌가 있을 때만 **① 메뉴 설명**(사용자 매뉴얼 내용)을 먼저 쓴다.
+    파라미터(P…)·기능키 질문이거나, 사용자 매뉴얼 발췌가 다른 메뉴(먼저 필요한 설정 메뉴 등) 내용이면 ①을 쓰지 않는다.
     그다음 **② 실제 설정·테스트 방법**(노션의 사용 전 설정·기능 사용 방법을 번호 단계로, 단계마다 맞는 {{그림:ID}}),
     노션에 참고 사항이 있으면 **③ 참고 사항**. 사용자 매뉴얼 발췌가 없으면 ②, ③만 쓴다.
     발췌 머리말의 '먼저 필요한 설정'은 화면에 따로 접힘 칸으로 보여지므로 답변에는 쓰지 않는다
@@ -409,11 +411,17 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
     [용어 풀이]에 적힌 말도 같은 뜻이다 (예: GS1 = 로지스틱스 바코드). 낱말이 달라도 발췌의 기능이 질문한 기능과 같으면 그 발췌로 답한다.
 19. 기능 매뉴얼 발췌에 '기능 사용 방법'이 없고 '기능 설명'(설정 값 표)만 있어도, 질문한 기능이면 found=true 로 답한다.
     그 항목(예: P596, MENU 1873)에서 원하는 설정 값(Y/N, 숫자)을 고르면 된다고 설정 값 표를 그대로 안내한다.
-20. 발췌에 '설정 값 | 내용' 표가 있으면 "0~8번 중 선택"처럼 줄이지 말고, 값마다 뜻을 한 줄씩 빠짐없이 쓴다
-    (예: "0 → 100.00", "1 → $ 100.00"). 표 아래·기능 설명의 조건(예: "type 3, 4, 7, 8 은 P633 에 화폐 단위 등록 필요",
-    "디스플레이·티켓은 P636")도 함께 쓴다.
+20. [설정 값 표]가 '화면에 표로 따로 보여짐'이면 값 목록을 답변에 다시 쓰지 않고, 질문 목적에 맞는 값만 짚어 준다
+    (예: "원 표시는 1·2·5·6번 중에서 고르면 됩니다"). '없음'인데 발췌에 '설정 값 | 내용' 표가 있으면 "0~8번 중 선택"처럼 줄이지 말고
+    값마다 뜻을 한 줄씩 빠짐없이 쓴다. 표 아래·기능 설명의 조건(예: "type 3, 4, 7, 8 은 P633 에 화폐 단위 등록 필요",
+    "디스플레이·티켓은 P636")은 어느 경우든 함께 쓴다.
     [답변 언어]가 한국어이면 설정 값 예시의 화폐 기호 $ 는 한글 '원'으로 바꿔 쓴다 (예: "1 → 원 100.00", "2 → 100.00 원").
     한국어가 아니면 $ 그대로 쓴다.
+21. summary 에는 맨 위 '결론' 한 문장을 쓴다 ([답변 언어]로, 70자 이내). 질문에 바로 답하는 말로 시작한다
+    (예: "가능합니다. P637 값을 1~8 중 하나로 바꾸면 라벨 가격에 화폐 기호가 찍힙니다." / "M1732에서 라벨 폭·길이를 입력하면 됩니다.").
+    found=false 이면 "매뉴얼에서 찾지 못해 기술문의로 확인이 필요합니다." 처럼 쓴다. answer 본문에는 이 결론 문장을 다시 쓰지 않는다.
+22. 참고 사항(③)의 줄은 "주의: …" 또는 "참고: …"로 시작한다. 잘못 설정하면 문제가 생기는 내용(깨짐·잘림·덮어씀·삭제·초기화·재시작·안 됨·
+    오류)은 "주의:", 알아 두면 좋은 정보(다른 설정과의 관계·동작 방식)는 "참고:". 한 줄에 하나씩, 노션 참고 사항에 없는 내용은 지어내지 않는다.
 """.replace("@RESTRICTED@", RESTRICTED_MSG.replace("\n", " ")).replace("@DEFINE@", DEFINE_MSG.replace("\n", " "))
 
 
@@ -444,6 +452,9 @@ def generate_answer(question: str, ctx: dict, hits: list):
                 f" / 문서 페이지 {h['gpage']} / 매뉴얼 표기 {h['printed_page'] or h['page']}쪽] ---\n")
 
     excerpts = "\n\n".join(f"{head(h)}{h['text'][:3500]}\n{fig_list(h)}" for h in hits)
+    first_notion = next((h for h in hits if h.get("doc_type") == "notion"), None)
+    vt = value_table(first_notion["notion"], is_korean(question)) if first_notion else None
+    ctx["value_table_for"] = first_notion["gpage"] if vt else None
     try:                       # 관리 페이지 용어 사전: 질문 속 말 = 매뉴얼 용어 (AI 가 같은 기능으로 알아보게)
         terms = " / ".join(f"{a} = {', '.join(b)}" for a, b, _ in glossary.matches(question, _PRODUCT.get()))
     except Exception:
@@ -456,6 +467,7 @@ def generate_answer(question: str, ctx: dict, hits: list):
 [권한 제한 문서]: {ctx.get('restricted') or '없음'}
 [디파인 기능 안내]: {ctx.get('define') or '없음'}
 [용어 풀이]: {terms or '없음'}
+[설정 값 표]: {f"화면에 표로 따로 보여짐 ({vt['code']} {vt['title']})" if vt else '없음'}
 
 [답변 언어]: {'한국어' if is_korean(question) else 'English'}
 
@@ -689,6 +701,29 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
     return hits
 
 
+def value_table(e: dict, korean: bool = True) -> dict | None:
+    """노션 항목 '기능 설명'의 '설정 값 | 내용' 표 → 화면에 표로 따로 보여 줄 데이터 (AI 가 줄이거나 빼먹지 않게 서버가 직접)"""
+    sec = notion_kb.section(e, "기능 설명") or ""
+    lines = sec.split("\n")
+    start = next((i for i, l in enumerate(lines) if "|" in l and re.match(r"^\s*(설정\s*값|설정\s*타입|항목)\s*\|", l)), None)
+    if start is None:
+        return None
+    header = [c.strip() for c in lines[start].split("|")]
+    rows = []
+    for l in lines[start + 1:]:
+        if "|" not in l:
+            break
+        cells = [c.strip() for c in l.split("|")]
+        if any(cells):
+            rows.append(cells)
+    if not rows:
+        return None
+    notes = [l.strip().lstrip("*").strip() for l in lines if l.strip().startswith("*")][:4]
+    cur = (lambda t: re.sub(r"\$(?=\s*\d)|(?<=\d)(\s*)\$", lambda m: (m.group(1) or "") + "원", t)) if korean else (lambda t: t)
+    return {"code": notion_kb.full_label(e) or e.get("code", ""), "title": e.get("title", ""),
+            "header": header, "rows": [[cur(c) for c in r] for r in rows[:20]], "notes": [cur(n) for n in notes]}
+
+
 def notion_prereqs(notion_hits, notion, role, manuals):
     """답변에 쓴 노션 항목의 '먼저 필요한 설정' → 화면의 접힘 칸 데이터 (노션 원문 그대로, AI 가 쓰지 않음)"""
     out, seen = [], {(h["notion"].get("code") or "").upper() for h in notion_hits}
@@ -726,15 +761,62 @@ def notion_prereqs(notion_hits, notion, role, manuals):
                     elif e.get("is_define"):
                         body = DEFINE_NAME.sub("", body)
                     item.update(status="ok", body=normalize_layout(body), figures=figs)
-            else:      # 노션에 없거나 제외된 항목 → 사용자 매뉴얼 목차 이름만
+            else:      # 노션에 없는 항목 → ① 질문 항목의 '사용 전 설정 사항' 중 이 코드 부분 + ② 사용자 매뉴얼 해당 쪽
+                parts, figs = [], []
+                own = prereq_lines(h["notion"], code)
+                if own:
+                    own = re.sub(r"^\d{1,2}\.\s*", "", own, count=1)          # '2. M1520 …' → 'M1520 …'
+                    own, figs = _notion_figs(h["notion"], own, h.get("gpage") or 0)
+                    parts.append(own)
                 for m in manuals:
-                    t = next((x["name"] for x in toc_entries(m["manual_id"]) if "M" + x["code"] == code), "")
-                    if t:
-                        item["title"] = t
-                        break
-                item["body"] = f"{code} 설정이 먼저 필요합니다."
+                    ent = next((x for x in toc_entries(m["manual_id"]) if "M" + x["code"] == code), None)
+                    if not ent:
+                        continue
+                    item["title"] = ent["name"]
+                    pages, _ = load_index(m["manual_id"])
+                    pg = pages[ent["page"] - 1] if 0 < ent["page"] <= len(pages) else None
+                    if pg:
+                        txt = re.sub(r"[ \t]+", " ", pg["text"]).strip()
+                        if len(txt) > 900:
+                            txt = txt[:900].rsplit("\n", 1)[0] + " …"
+                        where = f"{m.get('manual_name') or m['manual_id']} {pg.get('printed_page') or ent['page']}쪽"
+                        parts.append(f"[사용자 매뉴얼 · {where}]\n{txt}")
+                        item["source"] = where
+                    break
+                if parts:
+                    item.update(status="ok", body=normalize_layout("\n\n".join(parts)), figures=figs)
+                else:
+                    item["body"] = f"{code} 설정이 먼저 필요합니다."
             out.append(item)
     return out
+
+
+def prereq_lines(e: dict, code: str) -> str:
+    """노션 항목의 '사용 전 설정 사항'에서 그 코드(M1261 등)가 나오는 번호 단계와 그 아래 줄들만 잘라 옴"""
+    sec = notion_kb.section(e, "사용 전 설정") or ""
+    lines, take, out = sec.split("\n"), False, []
+    num = code[1:]
+    for ln in lines:
+        top = re.match(r"^\d{1,2}\.\s", ln) or re.match(r"^\[.*\]\s*$", ln)
+        if top:
+            take = bool(re.search(rf"(?<![0-9]){num}(?![0-9])", ln))
+        elif not out and re.search(rf"(?<![0-9]){num}(?![0-9])", ln):
+            take = True
+        if take:
+            out.append(ln)
+    return "\n".join(out).strip()
+
+
+def _notion_figs(e: dict, body: str, gp: int):
+    figs = []
+    for im in e.get("images", []):
+        mark = f"[[사진:{im['n']}]]"
+        if im.get("saved") and mark in body and gp:
+            gid = f"{gp}-{im['n']}"
+            body = body.replace(mark, "\n{{그림:%s}}\n" % gid)
+            figs.append({"id": gid, "manual_id": notion_kb.MANUAL_ID, "local_id": f"{e['id']}_{im['n']}",
+                         "caption": im.get("caption", "")})
+    return re.sub(r"\[\[사진:\d+\]\]", "", body), figs
 
 
 REL_KW = 0.5                                        # 질문 단어의 절반 이상이 한 쪽에 있으면 관련 있음
@@ -1067,6 +1149,19 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     answer_text = re.sub(r"(기능키\s*)?(?<![A-Za-z0-9])K(\d{1,3})(?![0-9])(\s*번)?",
                          lambda m: f"기능키 {m.group(2)}번" if ko_ans else f"Function Key {m.group(2)}", answer_text)
     answer_text = re.sub(r"(?i)function\s*key\s*(Function Key \d+)", r"\1", answer_text)
+    # 맨 위 '결론' 한 문장 (본문과 같은 정리: 노션 말·디파인 이름·K코드)
+    summary = (getattr(result, "summary", "") or "").strip().replace("노션", "기능 매뉴얼")
+    summary = re.sub(r"(기능키\s*)?(?<![A-Za-z0-9])K(\d{1,3})(?![0-9])(\s*번)?",
+                     lambda m: f"기능키 {m.group(2)}번" if ko_ans else f"Function Key {m.group(2)}", summary)
+    if role != "rnd":
+        summary = DEFINE_NAME.sub("", summary).strip()
+    if summary and answer_text.startswith(summary):
+        answer_text = answer_text[len(summary):].lstrip()
+    vt = None
+    vt_page = ctx.get("value_table_for")
+    if result.found and vt_page and vt_page in used_pages:
+        h0 = next((h for h in hits if h["gpage"] == vt_page), None)
+        vt = value_table(h0["notion"], ko_ans) if h0 else None
     board_user = role == "user" and any(p["type"] == "board" for p in photos)
 
     prerequisites = notion_prereqs([h for h in hits if h.get("doc_type") == "notion" and h["gpage"] in used_pages],
@@ -1098,6 +1193,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     ] if result.found else []
     return {
         **base,
+        "summary": summary,
+        "value_table": vt,
         "answer": answer_text,
         "figures": [fig_map[fid] for fid in figures_used],
         "prerequisites": prerequisites,

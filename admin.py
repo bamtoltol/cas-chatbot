@@ -312,6 +312,26 @@ async def notion_upload(file: UploadFile = File(...), x_admin_token: str | None 
                                    f"가져오는 중입니다. 사진 주소는 1시간만 유효해서 지금 바로 내려받습니다."}
 
 
+class FeedbackDone(BaseModel):
+    id: str
+    done: bool = True
+
+
+@router.get("/admin/feedback")
+def feedback_list(x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import feedback
+    return feedback.listing()
+
+
+@router.post("/admin/feedback/done")
+def feedback_done(body: FeedbackDone, x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import feedback
+    feedback.set_done(body.id, body.done)
+    return {"ok": True}
+
+
 class NotionSyncBody(BaseModel):
     dry_run: bool = True     # True: 미리보기만 (저장 안 함)
     force: bool = False      # True: 안 바뀐 항목도 다시 읽기 (사진 다시 받기 포함)

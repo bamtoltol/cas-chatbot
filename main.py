@@ -147,6 +147,30 @@ def _can_view(manual_id: str, item: str, role: str) -> bool:
     return ROLE_LEVEL.get(normalize_role(row.get("min_role") or "user"), 0) <= level
 
 
+class FeedbackRequest(BaseModel):
+    helpful: bool
+    question: str = ""
+    answer: str = ""
+    comment: str = ""
+    product: str = ""
+    model: str = ""
+    country: str = ""
+    sources: list = []
+    feedback_id: str = ""      # 이미 보낸 피드백에 의견만 덧붙일 때
+
+
+@app.post("/feedback")
+def post_feedback(req: FeedbackRequest, authorization: str | None = Header(default=None)):
+    """답변 아래 '도움이 됐나요? 예/아니요' → 관리 페이지 '피드백' 탭"""
+    import feedback
+    if req.feedback_id:
+        feedback.comment(req.feedback_id, req.comment)
+        return {"ok": True, "id": req.feedback_id}
+    who = resolve_role(authorization)
+    fid = feedback.add(req.model_dump() | {"role": who["role"]})
+    return {"ok": bool(fid), "id": fid}
+
+
 @app.post("/image-urls")
 def image_urls(req: ImageUrlsRequest, request: Request, authorization: str | None = Header(default=None)):
     """이관된 문의처럼 나중에 다시 여는 화면용: 저장해 둔 그림 정보 → 새 서명 주소(1시간)
