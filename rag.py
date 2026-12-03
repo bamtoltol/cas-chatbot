@@ -823,7 +823,7 @@ def notion_prereqs(notion_hits, notion, role, manuals):
                 if own:
                     own = re.sub(r"^\d{1,2}\.\s*", "", own, count=1)          # '2. M1520 …' → 'M1520 …'
                     own, figs = _notion_figs(h["notion"], own, h.get("gpage") or 0)
-                    parts.append(own)
+                    parts.append(normalize_layout(own))
                 for m in manuals:
                     ent = next((x for x in toc_entries(m["manual_id"]) if "M" + x["code"] == code), None)
                     if not ent:
@@ -840,7 +840,7 @@ def notion_prereqs(notion_hits, notion, role, manuals):
                         item["manual_page"] = {"manual_id": m["manual_id"], "page": ent["page"]}   # 화면: '매뉴얼 쪽 보기' 그림
                     break
                 if parts:
-                    item.update(status="ok", body=normalize_layout("\n\n".join(parts)), figures=figs)
+                    item.update(status="ok", body="\n\n".join(parts), figures=figs)   # 매뉴얼 원문은 normalize 안 함 ('7.2' → '7. 2' 방지)
                 else:
                     item["body"] = f"{code} 설정이 먼저 필요합니다."
             out.append(item)
@@ -856,7 +856,7 @@ def clean_manual_excerpt(text: str, num: str, printed_page=None, limit: int = 12
     - 쪽 번호만 있는 줄, 깨진 글머리 기호 제거 / '4. 7.2 바코드' 같은 겹친 번호 정리
     - '번호 종류 설명' 처럼 머리줄 + 숫자로 시작하는 줄들은 '1 | EAN-13 | 13자리' 표 줄로"""
     lines = [re.sub(r"[ \t]+", " ", PUA.sub("•", l)).strip() for l in (text or "").split("\n")]
-    lines = [l for l in lines if l and not re.fullmatch(r"\d{1,4}", l) and l != str(printed_page or "")]
+    lines = [l for l in lines if l and not re.fullmatch(r"\d{1,4}\.?", l) and l != str(printed_page or "")]   # 쪽 번호, 혼자 남은 '4.'
     start = next((i for i, l in enumerate(lines) if re.search(rf"메뉴\s*코드\s*{num}\b|\b{num}\)", l)), 0)
     out = []
     for i, l in enumerate(lines[start:]):
