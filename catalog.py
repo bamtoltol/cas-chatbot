@@ -23,9 +23,12 @@ KIND_RE = [
     ("menu", re.compile(r"메뉴|menu", re.I)),
     ("all", re.compile(r"(질문|문의|물어\S*)\s*(할\s*수|볼\s*수|수\s*있|가능|있)|할\s*수\s*있는\s*(것|거|게)|what can i ask", re.I)),
 ]
+BROAD_RE = re.compile(      # '바코드 관련 설정 다 알려줘' → 바코드가 들어간 메뉴·파라미터·기능키 목록을 골라 보게
+    r"(관련|관한|대한)\s*(설정|기능|항목|것|거)?\S*\s*(다|전부|모두|전체|싹)\b|(다|전부|모두|전체)\s*(알려|보여|정리)"
+    r"|\ball\b.*\b(settings?|options?)\b|\b(settings?|options?)\b.*\b(related|about)\b", re.I)
 STOP = {"뭐", "뭐뭐", "뭐가", "있어", "있나요", "있어요", "있니", "있는지", "목록", "리스트", "종류", "전체", "보여줘",
         "보여주세요", "알려줘", "알려주세요", "무엇이", "어떤", "것", "게", "거", "들", "list", "show", "all", "what",
-        "are", "there", "available", "the", "me", "of", "관련", "관련된", "있는", "설정", "저울"}
+        "are", "there", "available", "the", "me", "of", "settings", "setting", "options", "option", "related", "about", "관련", "관련된", "있는", "설정", "저울"}
 
 GROUP_KO = {"1": "상품", "2": "상품자료 I", "3": "상품자료 II", "4": "상점자료", "5": "글로벌설정",
             "6": "정산", "7": "프린터 설정", "8": "저울설정"}
@@ -52,15 +55,25 @@ def detect(question: str):
     kind = next((k for k, r in KIND_RE if r.search(q)), None)
     if kind == "all":
         return "all", []
-    if not kind or not LIST_RE.search(q):
-        return None
+    if not kind and BROAD_RE.search(q):
+        kind = "all"                     # 주제만 말하고 '다 알려줘' → 메뉴·파라미터·기능키를 모두 모아서 (아래에서 주제어로 거름)
+        broad = True
+    else:
+        broad = False
+        if not kind or not LIST_RE.search(q):
+            return None
     rest = q
     for _, r in KIND_RE:
         rest = r.sub(" ", rest)
     rest = LIST_RE.sub(" ", rest)
     words = [w for w in re.findall(r"[가-힣A-Za-z0-9/]{2,}", rest) if w.lower() not in STOP]
     words = [re.sub(r"(은|는|이|가|을|를|에|의|에서|으로|로|만|도)$", "", w) for w in words]
-    return kind, [w for w in words if len(w) >= 2]
+    words = [w for w in words if len(w) >= 2]
+    if broad:
+        words = [w for w in words if not re.fullmatch(r"(다|전부|모두|전체|알려\S*|보여\S*|정리\S*|관한|대한|기능|항목)", w)]
+        if not words:                    # 주제어가 없으면 목록 질문이 아님 ('다 알려줘'만으로는 판단 안 함)
+            return None
+    return kind, words
 
 
 def _lang(question: str) -> str:
@@ -222,9 +235,9 @@ def build(kind, words, question, product, model, country, role, manuals, notion,
     n = len([x for x in items if not x["parent"]]) if kind == "menu" and not words else \
         len([x for x in items if x["leaf"]])
     if lang == "ko":
-        what = "질문할 수 있는 항목" if kind == "all" else KIND_NAME["ko"][kind]
+        what = ("설정 항목(메뉴·파라미터·기능키)" if words else "질문할 수 있는 항목") if kind == "all" else KIND_NAME["ko"][kind]
         scope = f"'{' '.join(words)}' 관련 " if words else ""
-        title = (f"{where}에서 볼 수 있는 {scope}{what}" + (f" {n}개예요." if kind != "all" else "이에요.")
+        title = (f"{where}에서 볼 수 있는 {scope}{what}" + (f" {n}개예요." if kind != "all" or words else "이에요.")
                  + (" 눌러서 안으로 들어가세요." if kind in ("menu", "all") and not words else " 누르면 사용 방법을 보여드려요."))
     else:
         what = "topics you can ask about" if kind == "all" else KIND_NAME["en"][kind]
