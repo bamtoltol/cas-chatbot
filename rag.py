@@ -431,6 +431,33 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
 """.replace("@RESTRICTED@", RESTRICTED_MSG.replace("\n", " ")).replace("@DEFINE@", DEFINE_MSG.replace("\n", " "))
 
 
+KEY_ASK = re.compile(r"([가-힣A-Za-z0-9/+\-]{1,20})\s*기능\s*키")
+KEY_STOP = {"기능", "이", "그", "저", "무슨", "어떤", "어느", "모든", "해당", "이런", "그런", "새", "다른", "내", "특정", "사용자", "단축"}
+
+
+def unknown_function_key(question: str) -> str:
+    """'용도 기능키 …'처럼 이름을 댄 기능키가 기능 매뉴얼(기능키 항목)에 없으면 그 이름, 있으면 ''"""
+    m = KEY_ASK.search(question or "")
+    if (not m or m.group(1) in KEY_STOP or re.fullmatch(r"\d+(번)?", m.group(1))
+            or re.search(r"(는|은|을|를|한|할|된|될|던|의|에|로|게|고|면)$", m.group(1))):   # '…하는 기능키' 같은 꾸밈말은 이름 아님
+        return ""
+    name = m.group(1)
+    norm = lambda t: re.sub(r"[\s\[\]()·]", "", (t or "")).lower()
+    keys = [e for e in notion_kb.load()[0] if e.get("kind") == "key"]
+    if not keys:
+        return ""
+    try:                                           # 용어 사전으로 넓힌 말(합산 → ADD 등)도 같이 확인
+        import glossary
+        cands = {norm(name)} | {norm(t) for t in glossary.expand(name).split() if len(t) >= 2}
+    except Exception:
+        cands = {norm(name)}
+    for e in keys:
+        hay = " ".join(norm(e.get(f)) for f in ("title", "title_ko", "title_en", "code")) + " " + norm(e.get("text", "")[:300])
+        if any(c and c in hay for c in cands):
+            return ""
+    return name
+
+
 def generate_answer(question: str, ctx: dict, hits: list):
     from google.genai import types
 
@@ -473,6 +500,7 @@ def generate_answer(question: str, ctx: dict, hits: list):
 [권한 제한 문서]: {ctx.get('restricted') or '없음'}
 [디파인 기능 안내]: {ctx.get('define') or '없음'}
 [용어 풀이]: {terms or '없음'}
+[확인 안 된 기능키]: {ctx.get('unknown_key') or '없음'}{' — 기능 매뉴얼의 기능키 항목에 이 이름이 없음. 발췌의 다른 문서에도 없으면 규칙 24 대로 답한다' if ctx.get('unknown_key') else ''}
 [설정 값 표]: {f"화면에 표로 따로 보여짐 ({vt['code']} {vt['title']})" if vt else '없음'}
 
 [답변 언어]: {'한국어' if is_korean(question) else 'English'}
@@ -1078,6 +1106,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
               else classify(question))     #    (학습 전이면 나이브 베이즈 분류 모델)
     ctx = dict(product=product, model=model, country=country, firmware=firmware,
                revision=revision, role=role, **intent)
+    ctx["unknown_key"] = unknown_function_key(question)   # 이름을 댄 기능키가 매뉴얼에 없으면 결론 고정
     base = {"role": ROLE_LABEL[role], **intent, "detected": detected}
 
     import products as _P
@@ -1262,6 +1291,13 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     answer_text = tidy_sections(answer_text, bool(main_n and main_n.get("kind") in ("param", "key")), ko_ans)
     # 맨 위 '결론' 한 문장 (본문과 같은 정리: 노션 말·디파인 이름·K코드)
     summary = (getattr(result, "summary", "") or "").strip().replace("노션", "기능 매뉴얼")
+    uk = ctx.get("unknown_key")
+    if uk and any(uk in (h.get("text") or "") for h in hits if h["gpage"] in used_pages):
+        uk = ""                                   # 사용자 매뉴얼 등 근거 쪽에 그 이름이 나오면 AI 답을 그대로 둠
+    if uk:                                         # 매뉴얼에 없는 기능키: 결론은 서버가 고정 (번호 추측·엉뚱한 확인 방지)
+        k = uk
+        summary = (f"{k} 기능키는 아직 기능 매뉴얼에 없습니다. 기능키를 키에 할당하는 방법(MENU 1881)만 안내드려요."
+                   if ko_ans else f"The '{k}' function key is not in the function manual yet. Only how to assign a function key (MENU 1881) is shown below.")
     summary = re.sub(r"(기능키\s*)?(?<![A-Za-z0-9])K(\d{1,3})(?![0-9])(\s*번)?",
                      lambda m: f"기능키 {m.group(2)}번" if ko_ans else f"Function Key {m.group(2)}", summary)
     if role != "rnd":
