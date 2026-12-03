@@ -37,6 +37,19 @@ def token() -> str:
 
 
 # ── 노션 API ─────────────────────────────────────
+_rate = {"next": 0.0}
+_rate_lock = threading.Lock()
+
+
+def _throttle():
+    """노션 한도(평균 초당 3회) 안에서 요청 간격을 맞춤 — 여러 스레드가 같이 써도 0.35초 간격"""
+    with _rate_lock:
+        now = time.time()
+        wait = _rate["next"] - now
+        _rate["next"] = max(now, _rate["next"]) + 0.35
+    if wait > 0:
+        time.sleep(wait)
+
 def _api(method: str, path: str, body: dict | None = None) -> dict:
     data = json.dumps(body).encode() if body is not None else None
     for attempt in range(5):
@@ -44,9 +57,9 @@ def _api(method: str, path: str, body: dict | None = None) -> dict:
             "Authorization": f"Bearer {token()}", "Notion-Version": NOTION_VERSION,
             "Content-Type": "application/json"})
         try:
+            _throttle()
             with urllib.request.urlopen(req, timeout=30) as r:
                 out = json.loads(r.read().decode())
-            time.sleep(0.34)                       # 노션 한도: 초당 3회
             return out
         except urllib.error.HTTPError as e:
             msg = e.read().decode(errors="ignore")[:300]
@@ -289,11 +302,15 @@ def row_props(kind: str, page: dict) -> tuple[dict | None, str]:
     if p["define"] and "디파인" not in p["regions"]:
         p["regions"] = p["regions"] + ["디파인"]
     p["is_define"] = kind == "define" or bool(p["define"]) or "디파인" in p["regions"]
-    p["min_role"] = "user"
+    p["min_role"] = "rnd" if kind == "define" else "user"     # 기능 디파인 표는 R&D만 검색·답변에 사용
     return p, ""
 
 
 KEEP_FIELDS = ("title_ko", "min_role")        # 사람이 다듬은 값 → 이미 있는 항목이면 유지
+
+
+LAST_PREVIEW = {"at": 0.0, "bundle": None, "summary": None}
+PREVIEW_TTL = 40 * 60          # 사진 주소가 1시간만 유효 → 미리보기 후 40분 안에 가져오기를 누르면 다시 읽지 않음
 
 
 def build(dry_run: bool, force: bool) -> dict:
@@ -319,6 +336,7 @@ def build(dry_run: bool, force: bool) -> dict:
             unreadable.append(kind)                           # 이 표만 권한 없음 → 건너뛰고 기존 항목은 그대로 둠
             continue
         counts[kind] = len(rows)
+        todo = []
         for k, page in enumerate(rows, 1):
             if page.get("archived") or page.get("in_trash"):
                 continue
@@ -334,8 +352,19 @@ def build(dry_run: bool, force: bool) -> dict:
             if (prev and not force and prev.get("edited") == edited and prev.get("kind") == kind
                     and prev.get("src") == "sync" and all(im.get("saved") for im in prev.get("images", []))):
                 continue                                      # 안 바뀐 항목은 본문을 다시 읽지 않음 (묶음 파일로 올린 항목·사진 빠진 항목은 다시 읽음)
-            SYNC["state"] = f"{notion_kb.KIND_LABEL[kind]} 본문 읽는 중 {k}/{len(rows)}"
-            md, files = page_text(pid)
+            todo.append((pid, props, edited, prev))
+        # 본문은 3개씩 동시에 읽음 (요청 간격은 _throttle 이 맞춤)
+        from concurrent.futures import ThreadPoolExecutor
+        done = [0]
+
+        def read(item):
+            md, files = page_text(item[0])
+            done[0] += 1
+            SYNC["state"] = f"{notion_kb.KIND_LABEL[kind]} 본문 읽는 중 {done[0]}/{len(todo)}"
+            return item, md, files
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            results = list(ex.map(read, todo))
+        for (pid, props, edited, prev), md, files in results:
             e = convert(md, files, props, kind, pid, edited)
             e["src"] = "sync"
             if not re.sub(r"\[\[사진:\d+\]\]|###[^\n]*", "", e["text"]).strip():
@@ -344,7 +373,7 @@ def build(dry_run: bool, force: bool) -> dict:
                 continue
             if prev:
                 for f in KEEP_FIELDS:
-                    if prev.get(f):
+                    if prev.get(f) and not (f == "min_role" and kind == "define"):
                         e[f] = prev[f]
                 if kind in ("key", "define") and prev.get("title_ko"):
                     e["title"] = prev["title_ko"]              # 기능키·디파인은 다듬은 한글 이름을 대표 이름으로
@@ -377,7 +406,14 @@ def run(dry_run: bool = True, force: bool = False):
     try:
         SYNC.clear()
         SYNC.update(state="시작", started=time.strftime("%Y-%m-%d %H:%M:%S"))
-        res = build(dry_run, force)
+        cached = LAST_PREVIEW["bundle"] is not None and time.time() - LAST_PREVIEW["at"] < PREVIEW_TTL
+        if not dry_run and not force and cached:
+            res = {"bundle": LAST_PREVIEW["bundle"], "summary": dict(LAST_PREVIEW["summary"], dry_run=False)}
+            SYNC["note"] = "방금 미리보기한 내용을 그대로 반영 (노션을 다시 읽지 않음)"
+        else:
+            res = build(dry_run, force)
+        LAST_PREVIEW.update(at=time.time() if dry_run else 0.0, bundle=res["bundle"] if dry_run else None,
+                            summary=res["summary"] if dry_run else None)
         SYNC["result"] = res["summary"]
         if dry_run:
             SYNC["state"] = "미리보기 완료 (저장 안 함)"
