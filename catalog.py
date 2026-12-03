@@ -28,7 +28,7 @@ BROAD_RE = re.compile(      # '바코드 관련 설정 다 알려줘' → 바코
     r"|\ball\b.*\b(settings?|options?)\b|\b(settings?|options?)\b.*\b(related|about)\b", re.I)
 STOP = {"뭐", "뭐뭐", "뭐가", "있어", "있나요", "있어요", "있니", "있는지", "목록", "리스트", "종류", "전체", "보여줘",
         "보여주세요", "알려줘", "알려주세요", "무엇이", "어떤", "것", "게", "거", "들", "list", "show", "all", "what",
-        "are", "there", "available", "the", "me", "of", "settings", "setting", "options", "option", "related", "about", "관련", "관련된", "있는", "설정", "저울"}
+        "are", "there", "available", "the", "me", "of", "settings", "setting", "options", "option", "related", "about", "나요", "있나", "있나요", "있을까", "인가요", "is", "any", "which", "관련", "관련된", "있는", "설정", "저울"}
 
 GROUP_KO = {"1": "상품", "2": "상품자료 I", "3": "상품자료 II", "4": "상점자료", "5": "글로벌설정",
             "6": "정산", "7": "프린터 설정", "8": "저울설정"}
@@ -55,7 +55,7 @@ def detect(question: str):
     kind = next((k for k, r in KIND_RE if r.search(q)), None)
     if kind == "all":
         return "all", []
-    if not kind and BROAD_RE.search(q):
+    if not kind and (BROAD_RE.search(q) or (LIST_RE.search(q) and re.search(r"관련|설정|기능|항목|related|settings?", q, re.I))):
         kind = "all"                     # 주제만 말하고 '다 알려줘' → 메뉴·파라미터·기능키를 모두 모아서 (아래에서 주제어로 거름)
         broad = True
     else:
@@ -65,8 +65,10 @@ def detect(question: str):
     rest = q
     for _, r in KIND_RE:
         rest = r.sub(" ", rest)
-    rest = LIST_RE.sub(" ", rest)
-    words = [w for w in re.findall(r"[가-힣A-Za-z0-9/]{2,}", rest) if w.lower() not in STOP]
+    rest2 = LIST_RE.sub(" ", rest)
+    if not re.search(r"[가-힣A-Za-z0-9]{2,}", rest2):      # 영어 'what … are there'는 문장 전체가 지워짐 → 원문에서 불용어만 빼기
+        rest2 = rest
+    words = [w for w in re.findall(r"[가-힣A-Za-z0-9/]{2,}", rest2) if w.lower() not in STOP]
     words = [re.sub(r"(은|는|이|가|을|를|에|의|에서|으로|로|만|도)$", "", w) for w in words]
     words = [w for w in words if len(w) >= 2]
     if broad:
