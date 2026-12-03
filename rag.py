@@ -420,7 +420,7 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
 21. summary 에는 맨 위 '결론' 한 문장을 쓴다 ([답변 언어]로, 70자 이내). 질문에 바로 답하는 말로 시작한다
     (예: "가능합니다. P637 값을 1~8 중 하나로 바꾸면 라벨 가격에 화폐 기호가 찍힙니다." / "M1732에서 라벨 폭·길이를 입력하면 됩니다.").
     found=false 이면 "매뉴얼에서 찾지 못해 기술문의로 확인이 필요합니다." 처럼 쓴다. answer 본문에는 이 결론 문장을 다시 쓰지 않는다.
-22. 참고 사항(③)의 줄은 "주의: …" 또는 "참고: …"로 시작한다. 잘못 설정하면 문제가 생기는 내용(깨짐·잘림·덮어씀·삭제·초기화·재시작·안 됨·
+22. 참고 사항(③)의 줄은 "주의: …" 또는 "참고: …"로 시작한다 (영어 답변이면 "Caution: …" / "Note: …"). 잘못 설정하면 문제가 생기는 내용(깨짐·잘림·덮어씀·삭제·초기화·재시작·안 됨·
     오류·"○○해야 한다"처럼 안 하면 출력이 잘리거나 안 나오는 조건, 예: "Total Price 칸을 늘려야 한다")은 "주의:", 알아 두면 좋은 정보(다른 설정과의 관계·동작 방식)는 "참고:". 한 줄에 하나씩, 줄 앞에 "-"·번호를 붙이지 않는다. 노션 참고 사항에 없는 내용은 지어내지 않는다.
 """.replace("@RESTRICTED@", RESTRICTED_MSG.replace("\n", " ")).replace("@DEFINE@", DEFINE_MSG.replace("\n", " "))
 
@@ -532,12 +532,19 @@ def leaf_conflict(step: str, context: str) -> bool:
 NOTE_PREFIX = re.compile(r"^[ \t]*(?:[-•*·]|\d+\.)[ \t]*(주의|참고|Caution|Note)[ \t]*[:：]", re.M | re.I)
 
 
-def tidy_sections(answer_text: str, drop_menu_heading: bool) -> str:
+def tidy_sections(answer_text: str, drop_menu_heading: bool, korean: bool = True) -> str:
     """새 답변 화면용 정리
     - '- 참고: …' / '- 주의: …' → '참고: …' / '주의: …' (화면이 줄 맨 앞 '주의:'·'참고:'로 색 상자를 만듦)
     - 파라미터·기능키 답이면 '① 메뉴 설명' 제목 줄만 뺌 (내용은 남김)
     - ② 제목 바로 아래 몰린 그림(기능 설명 사진)은 ② 제목 앞(설명 쪽)으로 옮김"""
     t = NOTE_PREFIX.sub(lambda m: m.group(1).capitalize() + ":" if m.group(1).isascii() else m.group(1) + ":", answer_text)
+    # 답변 언어에 맞춘 머리말 (영어 답에 '참고:'·'주의:'가 섞이지 않게, 한국어 답에 Note:/Caution: 이 섞이지 않게)
+    ko2en = {"주의": "Caution", "참고": "Note"}
+    en2ko = {"caution": "주의", "note": "참고"}
+    if korean:
+        t = re.sub(r"(?im)^(Caution|Note):", lambda m: en2ko[m.group(1).lower()] + ":", t)
+    else:
+        t = re.sub(r"(?m)^(주의|참고):", lambda m: ko2en[m.group(1)] + ":", t)
     if drop_menu_heading:
         t = re.sub(r"^[ \t]*\**①[^\n]*\n?", "", t, flags=re.M)
     lines = t.split("\n")
@@ -1246,7 +1253,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                          lambda m: f"기능키 {m.group(2)}번" if ko_ans else f"Function Key {m.group(2)}", answer_text)
     answer_text = re.sub(r"(?i)function\s*key\s*(Function Key \d+)", r"\1", answer_text)
     main_n = next((h["notion"] for h in hits if h.get("doc_type") == "notion" and h["gpage"] in used_pages), None)
-    answer_text = tidy_sections(answer_text, bool(main_n and main_n.get("kind") in ("param", "key")))
+    answer_text = tidy_sections(answer_text, bool(main_n and main_n.get("kind") in ("param", "key")), ko_ans)
     # 맨 위 '결론' 한 문장 (본문과 같은 정리: 노션 말·디파인 이름·K코드)
     summary = (getattr(result, "summary", "") or "").strip().replace("노션", "기능 매뉴얼")
     summary = re.sub(r"(기능키\s*)?(?<![A-Za-z0-9])K(\d{1,3})(?![0-9])(\s*번)?",
