@@ -135,8 +135,8 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
 <div class="login" id="loginView">
   <div class="card">
     <h2>관리자 로그인</h2>
-    <p>Railway 변수 ADMIN_TOKEN 에 넣은 비밀번호</p>
-    <label for="pw">관리자 비밀번호</label>
+    <p>서버 관리자 비밀번호를 입력해 주세요</p>
+    <label for="pw">서버 관리자 비밀번호</label>
     <input id="pw" type="password" autocomplete="off" placeholder="비밀번호 입력">
     <div class="err-text" id="loginErr"></div>
     <button class="btn primary" style="width:100%;margin-top:6px" id="loginBtn">들어가기</button>
@@ -360,7 +360,7 @@ async function api(path, opt = {}) {
   }
   const r = await fetch(path, {...opt, headers: {...(opt.headers || {}), 'x-admin-token': token}});
   const j = await r.json().catch(() => ({}));
-  if (r.status === 401) { logout('관리자 비밀번호가 틀렸습니다. Railway의 ADMIN_TOKEN 값을 그대로 붙여넣어 주세요.'); throw new Error('401'); }
+  if (r.status === 401) { logout('서버 관리자 비밀번호가 틀렸습니다. 다시 입력해 주세요.'); throw new Error('401'); }
   if (!r.ok) throw new Error(j.detail || '요청 실패');
   return j;
 }
