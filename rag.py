@@ -377,9 +377,7 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
 8. 각 발췌 아래 [그림 목록]이 있다. 답변의 각 단계마다, 그 단계와 '주변 설명'이 맞는 그림이 있으면
    그 단계 문장 바로 다음 줄에 {{그림:ID}} 형식으로 넣는다. (예: {{그림:30-5}}) 목록에 있는 ID만, 같은 그림은 한 번만 쓴다.
 9. 문의자 권한에 맞춰 답한다.
-   - User(일반 사용자): 봉인 해제, CAL·캘리브레이션 메뉴(8000번대), 보드·로드셀·모듈 교체처럼 기술자가 해야 하는 작업은
-     절차를 안내하지 말고 "기술자 점검이 필요합니다"라고 한 뒤 escalate=true 로 한다.
-   - Partner / R&D: 트러블슈팅 가이드 발췌가 있으면 그 점검 순서를 우선 안내한다.
+@USER_RULE@   - Partner / R&D: 트러블슈팅 가이드 발췌가 있으면 그 점검 순서를 우선 안내한다.
 10. [첨부 사진 분석]이 있으면 첫 줄에서 "올려주신 사진은 ○○로 보입니다"처럼 언급하고, 읽은 글자(에러코드)를 근거로 답한다.
     '같은 장면' 페이지가 있으면 그 페이지 내용을 우선 사용한다.
 11. 발췌 머리에 [프로토콜 문서]가 있으면 아래 순서의 소제목으로 답한다. 발췌에 있는 값만 쓰고, 없는 항목은 "문서에 없음"으로 적는다.
@@ -458,6 +456,28 @@ def unknown_function_key(question: str) -> str:
     return name
 
 
+USER_RULE_USER = (
+    "   - User(일반 사용자): 봉인 해제, CAL·캘리브레이션 메뉴(8000번대), 보드·로드셀·모듈 교체처럼 기술자가 해야 하는 작업은\n"
+    "     절차를 안내하지 말고 \"기술자 점검이 필요합니다\"라고 한 뒤 escalate=true 로 한다.\n")
+USER_RULE_STAFF = (
+    "   - 지금 문의자는 Partner 또는 R&D 이다. 기술자 작업이나 일반 설정 모두 발췌에 있는 절차를 그대로 안내한다.\n"
+    "     \"기술자 점검이 필요합니다\"라는 답은 쓰지 않는다(문서가 수리·A/S를 안내하는 경우만 규칙 4).\n")
+
+
+def system_prompt(role: str) -> str:
+    """권한별 규칙 9: User 전용 '기술자 점검' 규칙은 User에게만 넣는다 (R&D·Partner가 이 문구를 받는 오류 방지)"""
+    return SYSTEM_PROMPT.replace("@USER_RULE@", USER_RULE_USER if role == "user" else USER_RULE_STAFF)
+
+
+TECH_ONLY_RE = re.compile(r"기술자\s*점검이\s*필요|technician\s+(inspection|check)\s+(is\s+)?(required|needed)", re.I)
+
+
+def tech_only_answer(text: str) -> bool:
+    """답변 본문이 사실상 '기술자 점검이 필요합니다' 한 줄뿐인지"""
+    t = re.sub(r"\s+", " ", text or "").strip()
+    return bool(TECH_ONLY_RE.search(t)) and len(t) < 60
+
+
 def generate_answer(question: str, ctx: dict, hits: list):
     from google.genai import types
 
@@ -514,7 +534,7 @@ def generate_answer(question: str, ctx: dict, hits: list):
     res, used_model = generate(
         contents=prompt,
         config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
+            system_instruction=system_prompt(ctx['role']),
             temperature=0.2,
             response_mime_type="application/json",
             response_schema=GeminiAnswer,
@@ -525,9 +545,21 @@ def generate_answer(question: str, ctx: dict, hits: list):
     except Exception as e:     # 응답이 잘리거나 형식이 깨짐 → 한 번 더 요청
         print(f"⚠ 답변 형식 오류 → 다시 요청: {e}")
         res, used_model = generate(contents=prompt, config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT, temperature=0.2,
+            system_instruction=system_prompt(ctx['role']), temperature=0.2,
             response_mime_type="application/json", response_schema=GeminiAnswer))
         parsed = res.parsed if res.parsed is not None else GeminiAnswer(**json.loads(res.text))
+    if ctx['role'] != "user" and tech_only_answer(parsed.answer):   # Partner·R&D인데 '기술자 점검' 한 줄 → 한 번 더
+        print("⚠ Partner/R&D 질문에 '기술자 점검' 한 줄 답변 → 다시 요청")
+        res2, model2 = generate(contents=prompt + "\n[주의] 문의자는 Partner/R&D 이다. '기술자 점검이 필요합니다'로 끝내지 말고 발췌의 절차를 안내하라.\n",
+                                config=types.GenerateContentConfig(
+                                    system_instruction=system_prompt(ctx['role']), temperature=0.2,
+                                    response_mime_type="application/json", response_schema=GeminiAnswer))
+        try:
+            p2 = res2.parsed if res2.parsed is not None else GeminiAnswer(**json.loads(res2.text))
+            if not tech_only_answer(p2.answer):
+                parsed, used_model = p2, model2
+        except Exception as e:
+            print(f"⚠ 재요청 형식 오류: {e}")
     return parsed, used_model
 
 
