@@ -469,14 +469,14 @@ function renderTable() {
   const DT = labelMap('doc_types'), REGN = labelMap('regions'), LANG = labelMap('languages');
   const REG = v => { const ids = (v || '').split(';').filter(x => x && x !== 'ALL'); return ids.length ? ids.map(i => REGN[i] || i).join(', ') : '전체 지역'; };
   $('docs').innerHTML = list.map(d => {
-    const [c, t] = chip(d.status), ms = modelsOf(d), when = ((d.status || '').match(/\((.*)\)/) || [])[1] || '';
+    const [c, t] = chip(d.status), ms = modelsOf(d);
     return `<tr><td><div class="doc-name">${d.manual_name}</div><div class="doc-id">${d.manual_id}</div></td>
       <td style="white-space:nowrap"><span class="chip ${d.private ? 'c-amber' : 'c-gray'}">${d.private ? '내부' : '공개'}</span>
         <div style="font-size:11.5px;color:var(--sub);margin-top:4px">${DT[d.doc_type || 'user'] || d.doc_type || '사용자 매뉴얼'}</div></td>
       <td>${ms.length ? ms.map(m => `<span class="tag">${m}</span>`).join('') : '<span class="tag">전체 모델</span>'}</td>
       <td style="color:var(--sub);font-size:12.5px;white-space:nowrap">${REG(d.region)}<div style="font-size:11.5px;color:var(--muted);margin-top:2px">${LANG[d.language] || d.language || '-'}</div></td>
       <td><span class="chip c-blue">${ROLE[d.min_role] || d.min_role}</span></td>
-      <td><span class="chip ${c}">${t}</span>${when ? `<div style="font-size:11px;color:var(--muted);margin-top:3px;white-space:nowrap">${when}</div>` : ''}</td>
+      <td><span class="chip ${c}">${t}</span></td>
       <td class="acts">${d.private ? `<button class="btn sm" data-edit="${d.manual_id}">수정</button><button class="btn sm danger" data-del="${d.manual_id}">삭제</button>` : '<span style="font-size:11.5px;color:var(--muted);white-space:nowrap">GitHub 관리</span>'}</td></tr>`;
   }).join('');
 }
