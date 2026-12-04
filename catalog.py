@@ -28,7 +28,7 @@ BROAD_RE = re.compile(      # '바코드 관련 설정 다 알려줘' → 바코
     r"|\ball\b.*\b(settings?|options?)\b|\b(settings?|options?)\b.*\b(related|about)\b", re.I)
 STOP = {"뭐", "뭐뭐", "뭐가", "있어", "있나요", "있어요", "있니", "있는지", "목록", "리스트", "종류", "전체", "보여줘",
         "보여주세요", "알려줘", "알려주세요", "무엇이", "어떤", "것", "게", "거", "들", "list", "show", "all", "what",
-        "are", "there", "available", "the", "me", "of", "settings", "setting", "options", "option", "related", "about", "나요", "있나", "있나요", "있을까", "인가요", "is", "any", "which", "관련", "관련된", "있는", "설정", "저울"}
+        "are", "there", "available", "the", "me", "of", "settings", "setting", "options", "option", "related", "about", "structure", "tree", "menus", "구조", "트리", "나요", "있나", "있나요", "있을까", "인가요", "is", "any", "which", "관련", "관련된", "있는", "설정", "저울"}
 
 GROUP_KO = {"1": "상품", "2": "상품자료 I", "3": "상품자료 II", "4": "상점자료", "5": "글로벌설정",
             "6": "정산", "7": "프린터 설정", "8": "저울설정"}
