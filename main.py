@@ -53,6 +53,7 @@ class ChatRequest(BaseModel):
     firmware: str = "V1.95.1"
     revision: str = "R4043"
     role: str = "User"                # 참고용. 실제 권한은 로그인 토큰으로 서버가 판단
+    view_as: str = ""                 # 'User'·'Partner': 로그인한 권한보다 낮은 권한으로 답변 보기 (높이는 건 불가)
     question: str = "용지 위치가 안 맞아요"
     images: list[str] = []            # 첨부 사진 (base64 또는 data:image/...;base64,...) 최대 3장
 
@@ -62,18 +63,28 @@ def health():
     return {"status": "ok", "message": "CAS 기술지원 챗봇 API 동작 중"}
 
 
+def view_role(actual: str, view_as: str) -> str:
+    """'다른 권한으로 보기': 로그인한 권한보다 낮은 권한만 허용 (User 계정이 R&D 로 올리는 건 무시)"""
+    from rag import ROLE_LEVEL, ROLE_LABEL, normalize_role
+    if not (view_as or "").strip():
+        return actual
+    a, v = normalize_role(actual), normalize_role(view_as)
+    return ROLE_LABEL[v] if ROLE_LEVEL[v] < ROLE_LEVEL[a] else actual
+
+
 @app.post("/chat")
 def chat(req: ChatRequest, request: Request, authorization: str | None = Header(default=None)):
     images = decode_images(req.images)
     if not req.question.strip() and not images:
         raise HTTPException(status_code=400, detail="문의 내용이나 사진을 입력해주세요.")
     who = resolve_role(authorization)          # 로그인 토큰 → 실제 권한 (없으면 User)
+    role = view_role(who["role"], req.view_as)
     result = None
     for attempt in range(2):       # 일시 오류(동시 요청 몰림 등)는 한 번 더 시도
         try:
             result = answer(req.question, product=req.product, model=req.model,
                             country=req.country, firmware=req.firmware,
-                            revision=req.revision, role=who["role"], images=images)
+                            revision=req.revision, role=role, images=images)
             break
         except Exception as e:
             print(f"⚠ /chat 처리 오류 (시도 {attempt + 1}): {e}")

@@ -121,7 +121,9 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
 .addrow{display:flex;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}.addrow input{max-width:260px}
 .tree .addp{display:flex;gap:6px;padding:8px 4px 2px}.tree .addp input{padding:6px 8px;font-size:12.5px}.tree .addp .btn{padding:6px 9px;font-size:12.5px}
 .savebar{position:sticky;bottom:16px;display:none;align-items:center;justify-content:space-between;gap:12px;background:var(--ink);color:#fff;border-radius:12px;padding:12px 16px;margin-top:16px;box-shadow:0 6px 20px rgba(0,0,0,.15)}
-.savebar.show{display:flex}.savebar .btn{border:0}.docs-layout .card{margin-top:0;overflow-x:auto}.chip,.tag{white-space:nowrap}
+.savebar.show{display:flex}.savebar .btn{border:0}.docs-layout .card{margin-top:0;overflow-x:auto}
+#tab-docs td{padding:10px 8px}#tab-docs th{padding:8px}#tab-docs .doc-id{overflow-wrap:anywhere}
+.btn.sm{padding:5px 10px;font-size:12px}td.acts{white-space:nowrap;text-align:right}td.acts .btn+.btn{margin-left:6px}.chip,.tag{white-space:nowrap}
 @media(max-width:760px){.docs-layout{grid-template-columns:1fr}.tree{position:static}.grid2,.form{grid-template-columns:1fr}.metric{grid-template-columns:70px 1fr 60px}}
 </style>
 </head>
@@ -222,7 +224,7 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
         <div class="card">
           <div class="head" style="margin-bottom:10px"><div class="crumb" id="crumb">전체 문서</div>
             <div class="toolbar"><input id="q" placeholder="문서 이름·ID 검색"><button class="btn primary" id="openUp">+ 문서 올리기</button></div></div>
-          <table><thead><tr><th>문서</th><th>구분</th><th>적용 모델</th><th>지역·언어</th><th>공개 범위</th><th>상태</th><th style="width:150px"></th></tr></thead><tbody id="docs"></tbody></table>
+          <table><thead><tr><th>문서</th><th>구분</th><th>적용 모델</th><th>지역·언어</th><th>공개 범위</th><th>상태</th><th style="width:1%"></th></tr></thead><tbody id="docs"></tbody></table>
         </div>
       </div>
     </div>
@@ -467,14 +469,15 @@ function renderTable() {
   const DT = labelMap('doc_types'), REGN = labelMap('regions'), LANG = labelMap('languages');
   const REG = v => { const ids = (v || '').split(';').filter(x => x && x !== 'ALL'); return ids.length ? ids.map(i => REGN[i] || i).join(', ') : '전체 지역'; };
   $('docs').innerHTML = list.map(d => {
-    const [c] = chip(d.status), ms = modelsOf(d);
+    const [c, t] = chip(d.status), ms = modelsOf(d), when = ((d.status || '').match(/\((.*)\)/) || [])[1] || '';
     return `<tr><td><div class="doc-name">${d.manual_name}</div><div class="doc-id">${d.manual_id}</div></td>
       <td style="white-space:nowrap"><span class="chip ${d.private ? 'c-amber' : 'c-gray'}">${d.private ? '내부' : '공개'}</span>
         <div style="font-size:11.5px;color:var(--sub);margin-top:4px">${DT[d.doc_type || 'user'] || d.doc_type || '사용자 매뉴얼'}</div></td>
       <td>${ms.length ? ms.map(m => `<span class="tag">${m}</span>`).join('') : '<span class="tag">전체 모델</span>'}</td>
-      <td style="white-space:nowrap;color:var(--sub)">${REG(d.region)} · ${LANG[d.language] || d.language || '-'}</td>
-      <td><span class="chip c-blue">${ROLE[d.min_role] || d.min_role}</span></td><td><span class="chip ${c}">${d.status}</span></td>
-      <td style="text-align:right">${d.private ? `<span style="display:inline-flex;gap:6px"><button class="btn" data-edit="${d.manual_id}">수정</button><button class="btn danger" data-del="${d.manual_id}">삭제</button></span>` : '<span style="font-size:11.5px;color:var(--muted)">GitHub 관리</span>'}</td></tr>`;
+      <td style="color:var(--sub);font-size:12.5px;white-space:nowrap">${REG(d.region)}<div style="font-size:11.5px;color:var(--muted);margin-top:2px">${LANG[d.language] || d.language || '-'}</div></td>
+      <td><span class="chip c-blue">${ROLE[d.min_role] || d.min_role}</span></td>
+      <td><span class="chip ${c}">${t}</span>${when ? `<div style="font-size:11px;color:var(--muted);margin-top:3px;white-space:nowrap">${when}</div>` : ''}</td>
+      <td class="acts">${d.private ? `<button class="btn sm" data-edit="${d.manual_id}">수정</button><button class="btn sm danger" data-del="${d.manual_id}">삭제</button>` : '<span style="font-size:11.5px;color:var(--muted);white-space:nowrap">GitHub 관리</span>'}</td></tr>`;
   }).join('');
 }
 $('tree').addEventListener('click', e => {

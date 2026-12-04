@@ -772,7 +772,12 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
     - 그 항목의 '먼저 필요한 설정' 항목은 본문 발췌에서 빼고 접힘 칸으로만 보여줌"""
     q_terms = glossary.expand(question, _PRODUCT.get(), count=False)
     s = lambda pool, k: notion_kb.search(query, question, pool, k, keyword_score, embed_query, q_terms)
-    found = [x for x in s(notion["normal"], 3) if x[3]]          # 관련 있는 것만
+    if role == "user":
+        found = [x for x in s(notion["normal"], 3) if x[3]]          # 관련 있는 것만
+    else:   # Partner·R&D: User도 보는 항목을 먼저, 권한 전용 항목(디파인 등)은 그 뒤에 더함
+        base = [(i, e) for i, e in notion["normal"] if notion_kb.role_ok(e, "user")]
+        extra = [(i, e) for i, e in notion["normal"] if not notion_kb.role_ok(e, "user")]
+        found = [x for x in s(base, 3) if x[3]] + [x for x in s(extra, 1) if x[3]]
     codes = notion_kb.codes_in(question)
     d = [x for x in s(notion["define"], 1) if x[3]]
     named = [x for x in found if _named(x[1], question)]
@@ -797,7 +802,7 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
         main = found[:1]
     pre = {c.upper() for x in main for c in (x[1].get("prereq") or [])}
     found = main + [x for x in found if x not in main and not strong and (x[1].get("code") or "").upper() not in pre]
-    found = found[:2]
+    found = found[:2] if role == "user" else found[:3]
     ctx["notion_related"] = [x for x in s(notion["normal"], 6) if x not in found][:4]
     add = [notion_hit(i, e, sc, role) for i, e, sc, _ in found]
     best = max([sc for _, _, sc, _ in found] + [0])
@@ -1213,7 +1218,18 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     photos = analyze_photos(images, manuals)            # 사진 → 종류·글자·같은 장면 (이미지 AI)
     photo_hint = " ".join(p["search_hint"] for p in photos)
     rewritten = rewrite_query((question + " " + photo_hint).strip(), primary["manual_id"]) if manuals else ""
-    hits = search_manuals(manuals, (question + " " + photo_hint + " " + rewritten).strip())
+    q_all = (question + " " + photo_hint + " " + rewritten).strip()
+    if role == "user":
+        hits = search_manuals(manuals, q_all)
+    else:
+        # Partner·R&D: User가 보는 문서 검색 결과를 먼저 (User 답변은 그대로 받고), 권한 문서는 그 뒤에 더함
+        base_ids = {m["manual_id"] for m in select_manuals(product, country, model, "user")}
+        base_m = [m for m in manuals if m["manual_id"] in base_ids]
+        extra_m = [m for m in manuals if m["manual_id"] not in base_ids]
+        hits = search_manuals(base_m, q_all) if base_m else []
+        extra = search_manuals(extra_m, q_all, top_k=2) if extra_m else []
+        top = hits[0]["score"] if hits else 0
+        hits = hits + [h for h in extra if not hits or h["score"] >= 0.5 * top]   # 꽤 관련 있는 것만
 
     # 사진과 '같은 장면'인 매뉴얼 페이지는 검색 결과에 꼭 포함
     seen = {h["gpage"] for h in hits}
