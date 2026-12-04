@@ -1020,6 +1020,40 @@ def is_relevant(rel) -> bool:
     return rel[0] >= REL_KW or rel[1] >= REL_SEM
 
 
+TITLE_SYN = {"업데이트": "update", "펌웨어": "firmware", "펌": "firmware", "fw": "firmware", "프로토콜": "protocol",
+             "트러블슈팅": "troubleshooting", "고장": "troubleshooting", "백업": "backup", "복구": "restore"}
+TITLE_GENERIC = {"usb", "manual", "매뉴얼", "guide", "가이드", "cl", "series", "kor", "eng", "en", "ko", "user", "um",
+                 "사용자", "사용자매뉴얼", "국문", "영문", "scale", "label", "the", "and", "for", "of"}
+
+
+def _title_tokens(text: str) -> set:
+    toks = set()
+    for t in re.findall(r"[a-z]+|[가-힣]+", (text or "").lower()):
+        t = TITLE_SYN.get(t, t)
+        if len(t) >= 2 and t not in TITLE_GENERIC:
+            toks.add(t)
+    return toks
+
+
+def boost_title_docs(hits: list, manuals: list, query: str, question: str) -> list:
+    """질문 낱말이 문서 제목과 맞으면(예: '펌웨어 업데이트' ↔ 'USB Update Manual') 그 문서의 1위 쪽을 상위 2위 안에 넣음
+    → 큰 사용자 매뉴얼의 비슷한 쪽(USB 백업·복구)에 밀려 짧은 전용 문서가 빠지지 않게. 'USB'처럼 흔한 말만 맞는 건 제외"""
+    q = _title_tokens(glossary.expand(question, _PRODUCT.get(), count=False))   # 재작성 검색어 말고 질문 낱말로만
+    if not q or len(manuals) < 2:
+        return hits
+    for m in manuals:
+        if _mode(m) == "protocol" or not (q & _title_tokens(m["manual_name"] + " " + m["manual_id"].replace("_", " "))):
+            continue
+        best = search(m["manual_id"], query, top_k=1)
+        if not best:
+            continue
+        h = dict(best[0], manual_id=m["manual_id"], manual_name=m["manual_name"], doc_type=_mode(m),
+                 gpage=m["_offset"] + best[0]["page"])
+        hits = [x for x in hits if x["gpage"] != h["gpage"]]
+        hits.insert(min(1, len(hits)), h)
+    return hits
+
+
 SHORT_DOC_PAGES = 10   # 이 쪽수 이하의 짧은 절차 문서(USB 업데이트 가이드 등)는 통째로 넘김
 
 
@@ -1272,7 +1306,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                                     manual_name=mid_info[mt["manual_id"]]["manual_name"],
                                     doc_type=_mode(mid_info[mt["manual_id"]]), gpage=mt["gpage"]))
                 seen.add(mt["gpage"])
-    hits = hits[:TOP_K + 2]
+    hits = boost_title_docs(hits, manuals, q_all, question)[:TOP_K + 2]
     hits = add_short_doc_pages(hits, manuals)
     hits = add_protocol_pages(hits, manuals, question)
     ctx["restricted"] = ""
