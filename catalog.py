@@ -15,8 +15,8 @@ import notion_kb
 
 LIST_RE = re.compile(
     r"(뭐\s*뭐|뭐\s*(가|들)?\s*있|무엇이?\s*있|무슨\s*\S+\s*있|어떤\s*(것|게|거|종류|항목)\S*\s*있|어떤\s*\S+\s*있"
-    r"|목록|리스트|종류|전체\s*보|모두\s*보|다\s*보여|"
-    r"\blist\b|\bwhat\b.*\b(are there|available|exist)|\bshow\b.*\ball\b)", re.I)
+    r"|목록|리스트|종류|전체\s*보|모두\s*보|다\s*보여|구조|트리|보여\s*(줘|주라|주세요|줄래|달라|봐|줄\s*수)|"
+    r"\blist\b|\bwhat\b.*\b(are there|available|exist)|\bshow\b|\bstructure\b|\btree\b)", re.I)
 KIND_RE = [
     ("key", re.compile(r"기능\s*키|펑션\s*키|function\s*key|\bkeys?\b", re.I)),
     ("param", re.compile(r"파라미터|파라메터|parameter|\bparams?\b", re.I)),
@@ -66,11 +66,13 @@ def detect(question: str):
     for _, r in KIND_RE:
         rest = r.sub(" ", rest)
     rest2 = LIST_RE.sub(" ", rest)
-    if not re.search(r"[가-힣A-Za-z0-9]{2,}", rest2):      # 영어 'what … are there'는 문장 전체가 지워짐 → 원문에서 불용어만 빼기
+    if not re.search(r"[가-힣A-Za-z0-9]{2,}", rest2) and not re.search(r"[가-힣]", q):   # 영어 'what … are there'는 문장 전체가 지워짐 → 원문에서 불용어만 빼기
         rest2 = rest
     words = [w for w in re.findall(r"[가-힣A-Za-z0-9/]{2,}", rest2) if w.lower() not in STOP]
     words = [re.sub(r"(은|는|이|가|을|를|에|의|에서|으로|로|만|도)$", "", w) for w in words]
     words = [w for w in words if len(w) >= 2]
+    # 모델 이름·번호('3000 모델', 'CL5200N')는 이미 고른 모델이라 주제어가 아님
+    words = [w for w in words if not re.fullmatch(r"(?i)(cl)?\d{3,4}[a-z]{0,2}|모델|model|기종", w)]
     if broad:
         words = [w for w in words if not re.fullmatch(r"(다|전부|모두|전체|알려\S*|보여\S*|정리\S*|관한|대한|기능|항목)", w)]
         if not words:                    # 주제어가 없으면 목록 질문이 아님 ('다 알려줘'만으로는 판단 안 함)
