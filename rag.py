@@ -243,13 +243,16 @@ class Rewrite(BaseModel):
     menu_codes: list[str]  # 관련 있어 보이는 메뉴코드 (목차에 있는 것만)
 
 
-def rewrite_query(question: str, manual_id: str) -> str:
-    """'아이피 설정', '라벨폼' 같은 현장 표현 → 매뉴얼 용어 + 메뉴코드. 실패하면 빈 문자열(검색은 원래 질문으로 계속)"""
+def rewrite_query(question: str, manual_id: str, doc_titles: list = ()) -> str:
+    """'아이피 설정', '라벨폼' 같은 현장 표현 → 매뉴얼 용어 + 메뉴코드. 실패하면 빈 문자열(검색은 원래 질문으로 계속)
+    doc_titles: 함께 검색하는 다른 문서 제목 (예: USB Update Manual) → '다운'을 백업·복구로만 해석하지 않게"""
     from google.genai import types
 
     menus = "\n".join(f"- {e['code']} {e['name']}" for e in toc_entries(manual_id))
+    others = "\n".join(f"- {t}" for t in doc_titles if t)
     prompt = f"""다음은 전자저울 사용자매뉴얼의 메뉴 목록(메뉴코드 이름)이다.
 {menus}
+{('함께 검색하는 다른 문서(제목):' + chr(10) + others + chr(10) + '질문이 이 문서 주제(예: 펌웨어 업데이트·다운로드)에 가까우면 그 문서의 말로 검색어를 만든다.') if others else ''}
 
 사용자 질문: {question}
 
@@ -1017,6 +1020,32 @@ def is_relevant(rel) -> bool:
     return rel[0] >= REL_KW or rel[1] >= REL_SEM
 
 
+SHORT_DOC_PAGES = 10   # 이 쪽수 이하의 짧은 절차 문서(USB 업데이트 가이드 등)는 통째로 넘김
+
+
+def add_short_doc_pages(hits: list, manuals: list) -> list:
+    """짧은 문서(슬라이드 몇 장짜리 절차서)가 검색 상위 3위 안에 있으면 그 문서의 모든 쪽을 순서대로 넣음
+    → 한 쪽(확인 화면)만 보고 절차 일부만 답하지 않게"""
+    info = {m["manual_id"]: m for m in manuals}
+    top = [h for h in hits if h.get("doc_type") not in ("notion", "protocol")][:3]
+    for h in top:
+        mid = h["manual_id"]
+        if mid not in info:
+            continue
+        pages = load_index(mid)[0]
+        if len(pages) > SHORT_DOC_PAGES:
+            continue
+        have = {x["gpage"] for x in hits}
+        whole = [dict(p, score=h["score"], manual_id=mid, manual_name=info[mid]["manual_name"],
+                      doc_type=_mode(info[mid]), gpage=info[mid]["_offset"] + p["page"]) for p in pages]
+        whole = [w for w in whole if w["gpage"] not in have or w["gpage"] == h["gpage"]]
+        i = hits.index(h)
+        rest = [x for x in hits if x is not h]
+        hits = rest[:i] + whole + rest[i:]
+        break                       # 짧은 문서는 하나만
+    return hits
+
+
 def add_protocol_pages(hits: list, manuals: list, question: str) -> list:
     """프로토콜 문서: 질문의 타입 번호 쪽을 맨 앞에 넣고, 프로토콜 쪽이 있으면 '저울 설정 방법' 쪽도 함께 넣음"""
     from protocol import question_types
@@ -1217,7 +1246,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     primary = manuals[0] if manuals else {"manual_id": None, "manual_name": "기능 매뉴얼(노션)"}
     photos = analyze_photos(images, manuals)            # 사진 → 종류·글자·같은 장면 (이미지 AI)
     photo_hint = " ".join(p["search_hint"] for p in photos)
-    rewritten = rewrite_query((question + " " + photo_hint).strip(), primary["manual_id"]) if manuals else ""
+    rewritten = rewrite_query((question + " " + photo_hint).strip(), primary["manual_id"],
+                              [m["manual_name"] for m in manuals[1:]]) if manuals else ""
     q_all = (question + " " + photo_hint + " " + rewritten).strip()
     if role == "user":
         hits = search_manuals(manuals, q_all)
@@ -1243,6 +1273,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                                     doc_type=_mode(mid_info[mt["manual_id"]]), gpage=mt["gpage"]))
                 seen.add(mt["gpage"])
     hits = hits[:TOP_K + 2]
+    hits = add_short_doc_pages(hits, manuals)
     hits = add_protocol_pages(hits, manuals, question)
     ctx["restricted"] = ""
     hits = add_notion_hits(hits, notion, question, glossary.expand((question + " " + rewritten).strip(), _PRODUCT.get()), role, ctx)
@@ -1285,6 +1316,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
 
     # 줄바꿈 정리: 그림 표시는 단독 줄로, 번호 단계(1. 2. ...)는 새 줄에서 시작
     answer_text = normalize_layout(result.answer)
+    if not images:   # 사진이 없는데 '올려주신 사진/내용은 …'으로 시작하면 그 줄 삭제
+        answer_text = re.sub(r"^올려주신\s*(사진|내용|이미지)[^\n]*\n+", "", answer_text)
 
     # 검색된 페이지의 그림만 후보 (전역 ID = 문서페이지-번호)
     fig_map = {}
@@ -1312,7 +1345,14 @@ def answer(question: str, product: str, model: str = "", country: str = "",
             answer_text = answer_text.replace("{{그림:%s}}" % fid, "")   # 없는 그림 ID 제거
 
     # 답을 못 찾았으면(found=false) 검색만 한 쪽을 '근거'로 보여주지 않음 (근거가 있는데 왜 접수냐는 혼동 방지)
-    used_pages = set(result.used_pages) or ({h["gpage"] for h in hits} if result.found else set())
+    gp = {h["gpage"] for h in hits}
+    used_pages = {n for n in result.used_pages if n in gp}
+    for n in set(result.used_pages) - gp:        # AI 가 문서 페이지 대신 PDF·인쇄 쪽 번호를 적은 경우 → 맞는 발췌로
+        m = next((h for h in hits if h.get("doc_type") != "notion" and str(n) in (str(h["page"]), str(h.get("printed_page") or ""))), None)
+        if m:
+            used_pages.add(m["gpage"])
+    if not used_pages and result.found:
+        used_pages = {h["gpage"] for h in hits}
     if result.found:   # 단계에 그림이 빠졌으면 근거 페이지 그림 중 맞는 것을 자동 삽입
         answer_text, figures_used = attach_step_figures(
             answer_text, figures_used, [v for v in fig_map.values() if v["page"] in used_pages and not v["full"]])
