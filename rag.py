@@ -1165,6 +1165,18 @@ def related_items(question, ctx, hits, role, manuals, used_pages=()):
         seen.add(code)
         lbl = notion_kb.code_label(e)
         out.append({"label": f"{lbl} {name}".strip(), "question": _ask(lbl, name, question)})
+    want = [c for c in glossary.related_codes(question, _PRODUCT.get()) if c not in seen]
+    for m in manuals[:1]:                 # 용어 사전 '관련 ####' 인데 노션에 없는 메뉴 → 사용자 매뉴얼 목차 이름으로
+        toc_all = {}
+        for t in toc_entries(m["manual_id"]):
+            toc_all.setdefault("M" + t["code"], []).append(t)
+        tg = [t["page"] for c in glossary.target_codes(question, _PRODUCT.get()) for t in toc_all.get(c, [])]
+        # 목차에 같은 번호가 둘 이상이면(목차 읽기 오류) 본 항목 쪽과 가까운 것
+        toc = {c: min(v, key=lambda t: abs(t["page"] - tg[0]) if tg else 0) for c, v in toc_all.items()}
+        for c in want:
+            if c in toc and c not in seen and len(out) < 3:
+                seen.add(c)
+                out.append({"label": f"{c} {toc[c]['name']}", "question": _ask(c, toc[c]["name"], question)})
     for m in manuals:                     # 사용자 매뉴얼 목차에서 이름이 겹치는 메뉴
         if len(out) >= 3:
             break
