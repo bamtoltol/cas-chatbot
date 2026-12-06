@@ -524,6 +524,7 @@ def generate_answer(question: str, ctx: dict, hits: list):
 [권한 제한 문서]: {ctx.get('restricted') or '없음'}
 [디파인 기능 안내]: {ctx.get('define') or '없음'}
 [용어 풀이]: {terms or '없음'}
+[질문의 본 항목]: {(ctx.get('target') + ' — 용어 사전이 정한 항목. 이 메뉴 기준으로 답하고, 다른 메뉴는 필요할 때만 덧붙인다') if ctx.get('target') else '없음'}
 [확인 안 된 기능키]: {ctx.get('unknown_key') or '없음'}{' — 기능 매뉴얼의 기능키 항목에 이 이름이 없음. 발췌의 다른 문서에도 없으면 규칙 24 대로 답한다' if ctx.get('unknown_key') else ''}
 [설정 값 표]: {f"화면에 표로 따로 보여짐 ({vt['code']} {vt['title']})" if vt else '없음'}
 
@@ -793,6 +794,8 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
             codes = set(g_codes)
     d = [x for x in s(notion["define"], 1) if x[3]]
     named = [x for x in found if _named(x[1], question)]
+    if g_codes and codes == g_codes:          # 용어 사전이 번호를 정해 줌 → 이름만 비슷한 다른 항목이 본 항목이 되지 않게
+        named = [x for x in named if (x[1].get("code") or "").upper() in codes]
     d_code = bool(d) and (d[0][1].get("code") or "").upper() in codes
     # 디파인 항목을 이름으로 콕 집었거나, 번호로 물었는데 그 번호가 디파인 항목에만 있으면 '디파인 기능' 질문
     d_named = bool(d) and (_named(d[0][1], question) or (d_code and not any(
@@ -1062,9 +1065,45 @@ def boost_title_docs(hits: list, manuals: list, query: str, question: str) -> li
         if not best:
             continue
         h = dict(best[0], manual_id=m["manual_id"], manual_name=m["manual_name"], doc_type=_mode(m),
-                 gpage=m["_offset"] + best[0]["page"])
+                 gpage=m["_offset"] + best[0]["page"], title_boost=True)
         hits = [x for x in hits if x["gpage"] != h["gpage"]]
         hits.insert(min(1, len(hits)), h)
+    return hits
+
+
+def front_target_pages(hits: list, manuals: list, question: str, ctx: dict) -> list:
+    """용어 사전이 메뉴 번호를 정해 주면('라벨 설정' → 메뉴코드 1510) 사용자 매뉴얼의 그 메뉴 쪽을 맨 앞에 두고,
+    AI 에게 '질문의 본 항목'으로 알려 줌. 질문에 번호를 직접 쓴 경우는 기존대로"""
+    codes = [c for c in glossary.target_codes(question, _PRODUCT.get()) if c.startswith("M")]
+    if not codes or notion_kb.codes_in(question):
+        return hits
+    names = []
+    for m in manuals:
+        if _mode(m) == "protocol":
+            continue
+        toc = toc_entries(m["manual_id"])
+        for c in codes:
+            ts = [t for t in toc if "M" + t["code"] == c]
+            if not ts:
+                continue
+            t = ts[0]
+            names.append(f"MENU {t['code']} {t['name']}")
+            gp = m["_offset"] + t["page"]
+            have = [h for h in hits if h["gpage"] == gp]
+            if have:
+                h = have[0]
+            else:
+                pages = load_index(m["manual_id"])[0]
+                p = next((x for x in pages if x["page"] == t["page"]), None)
+                if not p:
+                    continue
+                h = dict(p, score=(hits[0]["score"] if hits else 1.0), manual_id=m["manual_id"],
+                         manual_name=m["manual_name"], doc_type=_mode(m), gpage=gp)
+            hits = [h] + [x for x in hits if x["gpage"] != gp]
+        if names:
+            break
+    if names:
+        ctx["target"] = " / ".join(dict.fromkeys(names))
     return hits
 
 
@@ -1075,10 +1114,12 @@ def add_short_doc_pages(hits: list, manuals: list) -> list:
     """짧은 문서(슬라이드 몇 장짜리 절차서)가 검색 상위 3위 안에 있으면 그 문서의 모든 쪽을 순서대로 넣음
     → 한 쪽(확인 화면)만 보고 절차 일부만 답하지 않게"""
     info = {m["manual_id"]: m for m in manuals}
-    top = [h for h in hits if h.get("doc_type") not in ("notion", "protocol")][:3]
+    man = [h for h in hits if h.get("doc_type") not in ("notion", "protocol")]
+    best = man[0]["score"] if man else 0
+    top = man[:3]
     for h in top:
         mid = h["manual_id"]
-        if mid not in info:
+        if mid not in info or (h is not man[0] and h["score"] < 0.8 * best and not h.get("title_boost")):
             continue
         pages = load_index(mid)[0]
         if len(pages) > SHORT_DOC_PAGES:
@@ -1333,7 +1374,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                                     manual_name=mid_info[mt["manual_id"]]["manual_name"],
                                     doc_type=_mode(mid_info[mt["manual_id"]]), gpage=mt["gpage"]))
                 seen.add(mt["gpage"])
-    hits = boost_title_docs(hits, manuals, q_all, question)[:TOP_K + 2]
+    hits = boost_title_docs(hits, manuals, q_all, question)
+    hits = front_target_pages(hits, manuals, question, ctx)[:TOP_K + 2]
     hits = add_short_doc_pages(hits, manuals)
     hits = add_protocol_pages(hits, manuals, question)
     ctx["restricted"] = ""
