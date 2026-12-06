@@ -1454,6 +1454,12 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         m = next((h for h in hits if h.get("doc_type") != "notion" and str(n) in (str(h["page"]), str(h.get("printed_page") or ""))), None)
         if m:
             used_pages.add(m["gpage"])
+    if used_pages:     # 근거로 쓴 문서가 아닌 다른 문서의 그림은 뺌 (기능키 답에 USB 업데이트 가이드 저울 사진이 붙던 문제)
+        used_docs = {h["manual_id"] for h in hits if h["gpage"] in used_pages}
+        for fid in list(figures_used):
+            if fig_map[fid]["manual_id"] not in used_docs:
+                figures_used.remove(fid)
+                answer_text = answer_text.replace("{{그림:%s}}" % fid, "")
     if not used_pages and result.found:
         used_pages = {h["gpage"] for h in hits}
     if result.found:   # 단계에 그림이 빠졌으면 근거 페이지 그림 중 맞는 것을 자동 삽입
