@@ -512,7 +512,8 @@ def generate_answer(question: str, ctx: dict, hits: list):
     vt = value_table(first_notion["notion"], is_korean(question)) if first_notion else None
     ctx["value_table_for"] = first_notion["gpage"] if vt else None
     try:                       # 관리 페이지 용어 사전: 질문 속 말 = 매뉴얼 용어 (AI 가 같은 기능으로 알아보게)
-        terms = " / ".join(f"{a} = {', '.join(b)}" for a, b, _ in glossary.matches(question, _PRODUCT.get()))
+        terms = " / ".join(f"{a} = {', '.join(x for x in b if not glossary.RELATED_RE.match(x))}"
+                           for a, b, _ in glossary.matches(question, _PRODUCT.get()))
     except Exception:
         terms = ""
     prompt = f"""[문의 제품 정보]
@@ -782,6 +783,14 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
         extra = [(i, e) for i, e in notion["normal"] if not notion_kb.role_ok(e, "user")]
         found = [x for x in s(base, 3) if x[3]] + [x for x in s(extra, 1) if x[3]]
     codes = notion_kb.codes_in(question)
+    g_codes = set(glossary.target_codes(question, _PRODUCT.get())) - codes   # 용어 사전이 가리키는 번호 ('라벨 설정' → M1510)
+    if g_codes and not codes:
+        pool = [(i, e) for i, e in notion["normal"] if (e.get("code") or "").upper() in g_codes]
+        if 1 <= len(pool) <= 2:                           # 그 번호 항목을 본 항목으로 (검색 순위와 상관없이)
+            top = max([x[2] for x in found] + [0.5])
+            g_hit = [(i, e, top, True) for i, e in pool]
+            found = g_hit + [x for x in found if (x[1].get("code") or "").upper() not in g_codes]
+            codes = set(g_codes)
     d = [x for x in s(notion["define"], 1) if x[3]]
     named = [x for x in found if _named(x[1], question)]
     d_code = bool(d) and (d[0][1].get("code") or "").upper() in codes
@@ -806,7 +815,12 @@ def add_notion_hits(hits, notion, question, query, role, ctx):
     pre = {c.upper() for x in main for c in (x[1].get("prereq") or [])}
     found = main + [x for x in found if x not in main and not strong and (x[1].get("code") or "").upper() not in pre]
     found = found[:2] if role == "user" else found[:3]
-    ctx["notion_related"] = [x for x in s(notion["normal"], 6) if x not in found][:4]
+    rel_codes = glossary.related_codes(question, _PRODUCT.get())     # 용어 사전 '관련 1520' → 관련 설정 맨 앞
+    forced = [(i, e, 0.0, True) for c in rel_codes for i, e in notion["normal"]
+              if (e.get("code") or "").upper() == c and not any(e is x[1] for x in found)][:4]
+    ctx["notion_related_forced"] = {(e.get("code") or "").upper() for _, e, _, _ in forced}
+    ctx["notion_related"] = (forced + [x for x in s(notion["normal"], 6) if x not in found
+                                       and not any(x[1] is f[1] for f in forced)])[:4]
     add = [notion_hit(i, e, sc, role) for i, e, sc, _ in found]
     best = max([sc for _, _, sc, _ in found] + [0])
     ctx.setdefault("define", "")
@@ -1145,7 +1159,8 @@ def related_items(question, ctx, hits, role, manuals, used_pages=()):
     for i, e, sc, rel in ctx.get("notion_related") or []:
         code = e.get("code") or ""
         name = e.get("title_ko") or e.get("title") or ""
-        if code in seen or not any(w.lower() in name.lower() for w in words):
+        forced = code.upper() in (ctx.get("notion_related_forced") or set())
+        if code in seen or not (forced or any(w.lower() in name.lower() for w in words)):
             continue
         seen.add(code)
         lbl = notion_kb.code_label(e)

@@ -229,12 +229,46 @@ def matches(query: str, product: str = "") -> list:
     return out
 
 
+RELATED_RE = re.compile(r"^\s*관련\s*[:：]?\s*", re.I)
+CODE_IN_TERM_RE = re.compile(r"(?:메뉴\s*코드|menu|메뉴|(?<![A-Za-z0-9])m)\s*[- ]?\s*(\d{4})(?!\d)"
+                             r"|(?:파라미터|(?<![A-Za-z0-9])p)\s*[- ]?\s*(\d{3})(?!\d)|기능\s*키\s*(\d{1,3})(?!\d)", re.I)
+
+
+def _codes(text: str) -> list:
+    out = []
+    for a, b, c in CODE_IN_TERM_RE.findall(text or ""):
+        out.append("M" + a if a else "P" + b if b else "K" + c)
+    return out
+
+
 def expand(query: str, product: str = "", count: bool = True) -> str:
+    """질문에 용어 사전의 '더할 말'을 붙임. '관련 1520'처럼 '관련'으로 시작하는 말은 검색어에 넣지 않음(관련 설정용)"""
     m = matches(query, product)
     if count and m:
         _touch({i for _, _, i in m if i})
-    extra = [x for _, ex, _ in m for x in ex if norm(x) not in norm(query)]
+    extra = [x for _, ex, _ in m for x in ex if not RELATED_RE.match(x) and norm(x) not in norm(query)]
     return (query + " " + " ".join(dict.fromkeys(extra))).strip()
+
+
+def target_codes(query: str, product: str = "") -> list:
+    """용어 사전이 가리키는 항목 번호 ('라벨 설정' → '메뉴코드 1510' → ['M1510']). 답변의 본 항목으로 씀"""
+    out = []
+    for _, ex, _ in matches(query, product):
+        for x in ex:
+            if not RELATED_RE.match(x):
+                out += _codes(x)
+    return list(dict.fromkeys(out))
+
+
+def related_codes(query: str, product: str = "") -> list:
+    """용어 사전의 '관련 1520', '관련 메뉴코드 1732' → ['M1520', 'M1732'] (답 아래 '관련 설정'에 먼저 보여줌)"""
+    out = []
+    for _, ex, _ in matches(query, product):
+        for x in ex:
+            if RELATED_RE.match(x):
+                rest = RELATED_RE.sub("", x)
+                out += _codes(rest) or (["M" + rest.strip()] if re.fullmatch(r"\d{4}", rest.strip()) else [])
+    return list(dict.fromkeys(out))
 
 
 def _touch(ids: set):
