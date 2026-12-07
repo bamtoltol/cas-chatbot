@@ -37,6 +37,7 @@ def canon(s: str) -> str:
 _UPPER = re.compile(r"\b[A-Z][A-Z0-9\-\.]*(?:[ \t]+[A-Z0-9][A-Z0-9\-\.]*){1,6}\b")
 _ERRP = re.compile(r"\b(?:[A-Za-z][A-Za-z0-9\-]*[ \t]+){0,3}(?:Error|ERROR|Err|ERR)\b(?:[ \t]+\d{1,3})?")
 _SINGLE = re.compile(r"\b[A-Z]{2,}[\-][A-Z]{2,}\b")          # PEEL-OFF 같은 한 단어
+_TITLE = re.compile(r"\b[A-Z][a-z]{2,}[ \t]+[A-Z][a-z]{2,}\b")                     # Paper End, Zero Range
 _MIXED = re.compile(r"\b(?:[A-Z][a-z]{1,10}[ \t]+[A-Z]{3,}|[A-Z]{3,}[ \t]+[A-Z][a-z]{1,10})\b")   # Open TPH, TPH Open
 
 _cache = {}
@@ -48,7 +49,7 @@ def phrases_from_pages(pages: list) -> list:
         t = p.get("text") or ""
         # 대문자 구는 에러·메시지 쪽에서만 뽑음 (키 이름 'SAVE PLU' 같은 것이 화면 문구로 잡히지 않게)
         err_page = len(re.findall(r"에러|오류|메시지|메세지|error|err\b", t, re.I)) >= 2
-        for rx in ((_UPPER, _ERRP, _SINGLE, _MIXED) if err_page else (_ERRP, _SINGLE)):
+        for rx in ((_UPPER, _ERRP, _SINGLE, _MIXED, _TITLE) if err_page else (_ERRP, _SINGLE)):
             for m in rx.finditer(t):
                 ph = re.sub(r"\s+", " ", m.group(0)).strip(" .-")
                 c = canon(ph)
@@ -97,6 +98,8 @@ def fix_display_text(ocr_text: str, phrases: list) -> list:
     if code and not any(canon("ADM NOT IN CODE") in canon(f) for f in found):
         found = [f for f in found if canon(f) not in canon("ADM NOT IN CODE")]     # 'ADM' 같은 조각 정리
         found.insert(0, f"ADM NOT IN CODE {code.upper().replace('O', '0').zfill(2)}")
+    pos = lambda f: c.find(canon(f)) if canon(f) in c else -1
+    found.sort(key=lambda f: (pos(f) < 0, pos(f)))      # 화면에 나온 순서대로 (PAPER END → Press FEED)
     return found[:3]
 
 
