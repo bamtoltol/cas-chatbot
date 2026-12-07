@@ -444,6 +444,23 @@ def patch_doc(manual_id: str, body: DocPatch, x_admin_token: str | None = Header
 
 
 # ── 용어 사전 ──────────────────────────────────
+@router.get("/admin/display-phrases")
+def display_phrases(q: str = "", x_admin_token: str | None = Header(default=None)):
+    """사진 글자 보정에 쓰는 화면 문구 목록 (문서별). q 가 있으면 그 글자가 들어간 것만"""
+    _check(x_admin_token)
+    import segfix
+    import storage
+    from rag import load_index
+    out = {}
+    for r in storage.catalog_rows():
+        mid = r["manual_id"]
+        ph = segfix.known_phrases([mid], lambda m: load_index(m)[0])
+        if q:
+            ph = [p for p in ph if q.lower() in p.lower()]
+        out[mid] = ph
+    return {"phrases": out}
+
+
 @router.get("/admin/glossary")
 def glossary_list(x_admin_token: str | None = Header(default=None)):
     _check(x_admin_token)
