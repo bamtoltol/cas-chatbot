@@ -1,0 +1,112 @@
+"""
+저울 화면 사진의 글자(OCR) 보정 — 7세그먼트 표시 대응
+
+CL5500N-D, CL3000 처럼 7세그먼트 화면은 글자가 매뉴얼과 다르게 보인다.
+  화면 'Adn not in CodE01'  ↔  매뉴얼 'ADM NOT IN CODE 01'
+그래서 OCR 글자와 매뉴얼 속 화면 문구를 '7세그먼트에서 헷갈리는 글자는 같은 글자로' 바꿔 비교하고,
+맞으면 매뉴얼 표기 그대로 돌려준다 (검색·AI 에 매뉴얼 말로 전달).
+
+화면 윗줄의 모델명(CL5500N-D)·펌웨어 버전(V3.04.7)도 읽어 둔다.
+"""
+import re
+
+# 7세그먼트에서 모양이 같거나 OCR 이 자주 바꿔 읽는 글자 → 같은 대표 글자
+_SEG = str.maketrans({
+    "m": "n", "M": "n", "N": "n", "n": "n",
+    "o": "0", "O": "0", "0": "0", "Q": "0", "q": "0",
+    "d": "d", "D": "d",
+    "e": "e", "E": "e",
+    "s": "5", "S": "5", "5": "5",
+    "i": "1", "I": "1", "l": "1", "L": "l", "1": "1", "|": "1", "!": "1",
+    "b": "8", "B": "8", "8": "8",
+    "g": "6", "G": "6", "6": "6",
+    "z": "2", "Z": "2", "2": "2",
+    "u": "u", "U": "u", "v": "u", "V": "u",
+    "a": "a", "A": "a", "c": "c", "C": "c", "h": "h", "H": "h", "r": "r", "R": "r",
+    "t": "t", "T": "t", "y": "y", "Y": "y", "p": "p", "P": "p", "f": "f", "F": "f",
+})
+
+
+def canon(s: str) -> str:
+    """비교용 글자: 헷갈리는 글자를 하나로, 공백·기호 제거"""
+    return re.sub(r"[^0-9a-z]", "", (s or "").translate(_SEG).lower())
+
+
+# 매뉴얼 속 화면 문구 후보: 대문자 단어 2개 이상 (ADM NOT IN CODE 01, PEEL-OFF, NO INDICATION …)
+#                         또는 Error/Err 가 들어간 짧은 구 (Zero Range Error, Network Connection Error)
+_UPPER = re.compile(r"\b[A-Z][A-Z0-9\-\.]*(?:[ \t]+[A-Z0-9][A-Z0-9\-\.]*){1,6}\b")
+_ERRP = re.compile(r"\b(?:[A-Za-z][A-Za-z0-9\-]*[ \t]+){0,3}(?:Error|ERROR|Err|ERR)\b(?:[ \t]+\d{1,3})?")
+_SINGLE = re.compile(r"\b[A-Z]{2,}[\-][A-Z]{2,}\b")          # PEEL-OFF 같은 한 단어
+
+_cache = {}
+
+
+def phrases_from_pages(pages: list) -> list:
+    out = set()
+    for p in pages:
+        t = p.get("text") or ""
+        for rx in (_UPPER, _ERRP, _SINGLE):
+            for m in rx.finditer(t):
+                ph = re.sub(r"\s+", " ", m.group(0)).strip(" .-")
+                c = canon(ph)
+                if 5 <= len(c) <= 40 and not re.fullmatch(r"[0-9]+", c):
+                    out.add(ph)
+    return sorted(out, key=len, reverse=True)
+
+
+def known_phrases(manual_ids: list, load_pages) -> list:
+    """문서별로 한 번만 뽑아 둠"""
+    out = []
+    for mid in manual_ids:
+        if mid not in _cache:
+            try:
+                _cache[mid] = phrases_from_pages(load_pages(mid))
+            except Exception as e:
+                print(f"⚠ 화면 문구 목록 실패 {mid}: {e}")
+                _cache[mid] = []
+        out += _cache[mid]
+    return out
+
+
+# 매뉴얼에서 못 찾아도 꼭 맞춰야 하는 대표 문구 (세그먼트 표시로 자주 나오는 것)
+FALLBACK = re.compile(r"a\s*d\s*[mn]\W*n\s*[o0]\s*t\W*[i1l]\s*n\W*c\s*[o0]\s*d\s*e\W*([0-9oO]{1,2})", re.I)
+
+
+def fix_display_text(ocr_text: str, phrases: list) -> list:
+    """OCR 글자에서 매뉴얼 화면 문구를 찾아 매뉴얼 표기로 (긴 것부터, 최대 3개)"""
+    c = canon(ocr_text)
+    if not c:
+        return []
+    found = []
+    for ph in phrases:
+        k = canon(ph)
+        if len(k) >= 5 and k in c and not any(k in canon(f) for f in found):
+            found.append(ph)
+            if len(found) >= 3:
+                break
+    # ADM NOT IN CODE: 두 줄 화면은 OCR 순서가 섞임 ('not in' / 'Adn CodE01') → 낱말이 다 있으면 인정
+    m = FALLBACK.search(ocr_text or "")
+    code = m.group(1) if m else None
+    if not code and "adn" in c and "n0t1n" in c:
+        k = re.search(r"c0de([0-9]{1,2})", c)
+        code = k.group(1) if k else None
+    if code and not any(canon("ADM NOT IN CODE") in canon(f) for f in found):
+        found = [f for f in found if canon(f) not in canon("ADM NOT IN CODE")]     # 'ADM' 같은 조각 정리
+        found.insert(0, f"ADM NOT IN CODE {code.upper().replace('O', '0').zfill(2)}")
+    return found[:3]
+
+
+MODEL_RE = re.compile(r"\b((?:CL|CN|LP|PDN|ER|PR)\s?-?\s?\d{3,4}[A-Z]{0,2}(?:-[A-Z0-9]{1,3})?)\b", re.I)
+FW_RE = re.compile(r"(?<![A-Za-z])[VvUu]\s?(\d{1,2}\.\d{1,2}(?:\.\d{1,3})?)")
+
+
+def read_model_fw(ocr_text: str) -> tuple:
+    """화면에 뜬 모델명·펌웨어 버전 (예: 'CL5500N-D LB V3.04.7(A)' → ('CL5500N-D', '3.04.7'))"""
+    t = ocr_text or ""
+    t2 = t
+    for _ in range(3):                                   # 7세그먼트 0 이 O 로 읽힌 경우 (CL55OON → CL5500N)
+        t2 = re.sub(r"(?<=\d)[Oo]|[Oo](?=\d)", "0", t2)
+    m = MODEL_RE.search(t2)
+    f = FW_RE.search(t)
+    model = re.sub(r"\s", "", m.group(1)).upper() if m else ""
+    return model, (f.group(1) if f else "")

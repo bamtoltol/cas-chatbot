@@ -211,7 +211,7 @@ def read_text(img: Image.Image) -> str:
         lines = []
         for r in (res or []):                      # 결과: [좌표, 글자, 점수] (버전에 따라 점수가 문자열)
             try:
-                if float(r[2]) >= 0.5:
+                if float(r[2]) >= 0.35:            # 7세그먼트 글자는 점수가 낮게 나옴 → 조금 낮춤 (뒤에서 매뉴얼 문구와 대조)
                     lines.append(str(r[1]))
             except (TypeError, ValueError, IndexError):
                 continue

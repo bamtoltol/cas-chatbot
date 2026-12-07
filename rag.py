@@ -381,8 +381,12 @@ SYSTEM_PROMPT = """너는 CAS 상업용 전자저울 기술지원 챗봇이다.
    그 단계 문장 바로 다음 줄에 {{그림:ID}} 형식으로 넣는다. (예: {{그림:30-5}}) 목록에 있는 ID만, 같은 그림은 한 번만 쓴다.
 9. 문의자 권한에 맞춰 답한다.
 @USER_RULE@   - Partner / R&D: 트러블슈팅 가이드 발췌가 있으면 그 점검 순서를 우선 안내한다.
-10. [첨부 사진 분석]이 있으면 첫 줄에서 "올려주신 사진은 ○○로 보입니다"처럼 언급하고, 읽은 글자(에러코드)를 근거로 답한다.
-    '같은 장면' 페이지가 있으면 그 페이지 내용을 우선 사용한다.
+10. [첨부 사진 분석]이 있으면 첫 줄에서 "올려주신 사진은 ○○로 보입니다"처럼 언급한다. '화면 문구(매뉴얼 표기로 보정)'가 있으면
+    읽은 글자 대신 그 문구로 말하고 그 문구를 근거로 답한다. '같은 장면' 페이지가 있으면 그 페이지 내용을 우선 사용한다.
+    - 질문 글이 있으면 질문 기준으로 답한다. 사진 내용이 질문과 관계없어 보이면 첫 줄에
+      "올려주신 사진은 ○○로 보이는데, 질문하신 내용과 달라 질문 기준으로 답했습니다. 사진 내용은 따로 질문해 주세요."라고 쓴다.
+    - 질문 글이 "첨부한 사진의 문제를 확인해 주세요"뿐이면 사진 기준으로 답한다.
+    - '사진 속 화면의 모델'이 문의 제품 정보의 모델과 다르면 그 사실을 한 줄로 알린다 (예: 사진은 CL5500N-D, 선택한 모델은 CL3000).
 11. 발췌 머리에 [프로토콜 문서]가 있으면 아래 순서의 소제목으로 답한다. 발췌에 있는 값만 쓰고, 없는 항목은 "문서에 없음"으로 적는다.
     **① 저울 설정 방법**: [저울 설정 방법] 쪽의 키 조작 순서를 질문한 Type 번호로 바꿔 단계별로 쓴다
       (USB 포트는 "typ xx", RS232 포트는 "r Ecr" 처럼 포트별 표시가 다르면 둘 다 안내).
@@ -706,14 +710,23 @@ def analyze_photos(images: list, manuals: list) -> list:
     except Exception as e:
         print(f"⚠ 이미지 AI 불러오기 실패: {e}")
         return []
+    import segfix
     allowed = {m["manual_id"] for m in manuals}
     offset = {m["manual_id"]: m["_offset"] for m in manuals}
+    phrases = segfix.known_phrases([m["manual_id"] for m in manuals if _mode(m) != "protocol"],
+                                   lambda mid: load_index(mid)[0])
     out = []
     for data in images[:3]:
         try:
             r = analyze_photo(data, allowed)
             for mt in r["matches"]:
                 mt["gpage"] = offset[mt["manual_id"]] + mt["page"]
+            # 7세그먼트 화면 글자 보정: 'Adn not in CodE01' → 매뉴얼 표기 'ADM NOT IN CODE 01'
+            r["display_msgs"] = segfix.fix_display_text(r.get("text", ""), phrases)
+            r["photo_model"], r["photo_fw"] = segfix.read_model_fw(r.get("text", ""))
+            r["specific"] = bool(r["display_msgs"] or any(mt["same_scene"] for mt in r["matches"]))
+            if r["display_msgs"]:
+                r["search_hint"] = " ".join(r["display_msgs"]) + " " + r["search_hint"]
             out.append(r)
         except Exception as e:
             print(f"⚠ 사진 분석 실패: {e}")
@@ -726,7 +739,11 @@ def photo_note(photos: list) -> str:
     for i, p in enumerate(photos, 1):
         same = [m for m in p["matches"] if m["same_scene"]]
         scene = f" / 문서 페이지 {same[0]['gpage']}의 그림과 같은 장면(유사도 {same[0]['score']})" if same else ""
-        lines.append(f"사진{i}: {p['name']}(확률 {p['conf']}) / 읽은 글자: {p['text'] or '없음'}{scene}")
+        msg = f" / 화면 문구(매뉴얼 표기로 보정): {', '.join(p['display_msgs'])}" if p.get("display_msgs") else ""
+        mf = ""
+        if p.get("photo_model") or p.get("photo_fw"):
+            mf = f" / 사진 속 화면의 모델: {p.get('photo_model') or '읽지 못함'}, 펌웨어: {p.get('photo_fw') or '읽지 못함'}"
+        lines.append(f"사진{i}: {p['name']}(확률 {p['conf']}) / 읽은 글자: {p['text'] or '없음'}{msg}{mf}{scene}")
     return "\n".join(lines)
 
 
@@ -1071,6 +1088,35 @@ def boost_title_docs(hits: list, manuals: list, query: str, question: str) -> li
     return hits
 
 
+def front_display_pages(hits: list, manuals: list, photos: list) -> list:
+    """사진 화면 문구(보정된 매뉴얼 표기, 예: ADM NOT IN CODE 01)가 그대로 적힌 매뉴얼 쪽을 발췌 맨 앞으로"""
+    msgs = [m for p in photos for m in p.get("display_msgs", [])]
+    if not msgs:
+        return hits
+    import segfix
+    keys = [segfix.canon(m) for m in msgs]
+    front = []
+    for m in manuals:
+        if _mode(m) == "protocol":
+            continue
+        for p in load_index(m["manual_id"])[0]:
+            if p.get("is_toc"):
+                continue
+            c = segfix.canon(p["text"])
+            if any(k in c for k in keys):
+                gp = m["_offset"] + p["page"]
+                h = next((x for x in hits if x["gpage"] == gp), None) or dict(
+                    p, score=(hits[0]["score"] if hits else 1.0), manual_id=m["manual_id"],
+                    manual_name=m["manual_name"], doc_type=_mode(m), gpage=gp)
+                front.append(h)
+            if len(front) >= 2:
+                break
+        if len(front) >= 2:
+            break
+    ids = {h["gpage"] for h in front}
+    return front + [h for h in hits if h["gpage"] not in ids]
+
+
 def front_target_pages(hits: list, manuals: list, question: str, ctx: dict) -> list:
     """용어 사전이 메뉴 번호를 정해 주면('라벨 설정' → 메뉴코드 1510) 사용자 매뉴얼의 그 메뉴 쪽을 맨 앞에 두고,
     AI 에게 '질문의 본 항목'으로 알려 줌. 질문에 번호를 직접 쓴 경우는 기존대로"""
@@ -1258,6 +1304,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
            firmware: str = "", revision: str = "", role: str = "User", images: list = None) -> dict:
     t0 = time.time()
     role = normalize_role(role)
+    asked_text = bool((question or "").strip())        # 질문 글을 썼는지 (사진만 보낸 경우와 구분)
     question = (question or "").strip() or "첨부한 사진의 문제를 확인해 주세요"
     # 모델을 고르지 않은 문의(R&D): 질문에 적힌 제품·모델명으로 찾음. 못 찾으면 볼 수 있는 문서 전체에서 검색
     detected = None
@@ -1347,7 +1394,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
 
     primary = manuals[0] if manuals else {"manual_id": None, "manual_name": "기능 매뉴얼(노션)"}
     photos = analyze_photos(images, manuals)            # 사진 → 종류·글자·같은 장면 (이미지 AI)
-    photo_hint = " ".join(p["search_hint"] for p in photos)
+    # 질문 글이 있으면: 사진에서 확실한 것(매뉴얼 화면 문구·같은 장면)이 있을 때만 검색에 섞음 (질문과 다른 사진이 검색을 흐리지 않게)
+    photo_hint = " ".join(p["search_hint"] for p in photos if not asked_text or p.get("specific"))
     rewritten = rewrite_query((question + " " + photo_hint).strip(), primary["manual_id"],
                               [m["manual_name"] for m in manuals[1:]]) if manuals else ""
     q_all = (question + " " + photo_hint + " " + rewritten).strip()
@@ -1375,7 +1423,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                                     doc_type=_mode(mid_info[mt["manual_id"]]), gpage=mt["gpage"]))
                 seen.add(mt["gpage"])
     hits = boost_title_docs(hits, manuals, q_all, question)
-    hits = front_target_pages(hits, manuals, question, ctx)[:TOP_K + 2]
+    hits = front_target_pages(hits, manuals, question, ctx)
+    hits = front_display_pages(hits, manuals, photos)[:TOP_K + 2]
     hits = add_short_doc_pages(hits, manuals)
     hits = add_protocol_pages(hits, manuals, question)
     ctx["restricted"] = ""
@@ -1542,7 +1591,9 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         "escalate_reason": result.escalate_reason,
         **route(intent, result.found, result.escalate or board_user,
                 result.escalate_reason or ("메인보드·내부 사진: 기술자 점검 필요" if board_user else ""), ai=ai),
-        "photo_analysis": [{k: p[k] for k in ("type", "name", "conf", "text", "matches")} for p in photos],
+        "photo_analysis": [{**{k: p[k] for k in ("type", "name", "conf", "text", "matches")},
+                            "display_msgs": p.get("display_msgs", []), "photo_model": p.get("photo_model", ""),
+                            "photo_fw": p.get("photo_fw", "")} for p in photos],
         "manual": " / ".join(dict.fromkeys(s["manual"] for s in sources)) or primary["manual_name"],
         "manual_id": primary["manual_id"] or notion_kb.MANUAL_ID,
         "documents": [m["manual_name"] for m in manuals],
