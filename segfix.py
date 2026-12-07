@@ -37,6 +37,7 @@ def canon(s: str) -> str:
 _UPPER = re.compile(r"\b[A-Z][A-Z0-9\-\.]*(?:[ \t]+[A-Z0-9][A-Z0-9\-\.]*){1,6}\b")
 _ERRP = re.compile(r"\b(?:[A-Za-z][A-Za-z0-9\-]*[ \t]+){0,3}(?:Error|ERROR|Err|ERR)\b(?:[ \t]+\d{1,3})?")
 _SINGLE = re.compile(r"\b[A-Z]{2,}[\-][A-Z]{2,}\b")          # PEEL-OFF 같은 한 단어
+_MIXED = re.compile(r"\b(?:[A-Z][a-z]{1,10}[ \t]+[A-Z]{3,}|[A-Z]{3,}[ \t]+[A-Z][a-z]{1,10})\b")   # Open TPH, TPH Open
 
 _cache = {}
 
@@ -45,7 +46,7 @@ def phrases_from_pages(pages: list) -> list:
     out = set()
     for p in pages:
         t = p.get("text") or ""
-        for rx in (_UPPER, _ERRP, _SINGLE):
+        for rx in (_UPPER, _ERRP, _SINGLE, _MIXED):
             for m in rx.finditer(t):
                 ph = re.sub(r"\s+", " ", m.group(0)).strip(" .-")
                 c = canon(ph)
