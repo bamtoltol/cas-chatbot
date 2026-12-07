@@ -225,6 +225,15 @@ def warm_image_ai():
     def run():
         from image_ai import warmup
         warmup()                                   # 이미지 AI (CLIP·OCR)
+        try:                                       # 사진 화면 문구 목록 미리 만들기 (첫 사진 질문이 1분 넘게 걸리던 것)
+            import segfix
+            import storage
+            from rag import load_index
+            ids = [r["manual_id"] for r in storage.catalog_rows()]
+            segfix.known_phrases(ids, lambda mid: load_index(mid)[0])
+            print(f"✓ 화면 문구 목록 준비 ({len(ids)}개 문서)")
+        except Exception as e:
+            print(f"⚠ 화면 문구 목록 준비 실패: {e}")
         import router_model
         import text_ai
         text_ai.warmup()                           # 문장 의미 AI (e5)

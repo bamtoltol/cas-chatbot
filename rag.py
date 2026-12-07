@@ -742,7 +742,8 @@ def photo_note(photos: list) -> str:
         msg = f" / 화면 문구(매뉴얼 표기로 보정): {', '.join(p['display_msgs'])}" if p.get("display_msgs") else ""
         mf = ""
         if p.get("photo_model") or p.get("photo_fw"):
-            mf = f" / 사진 속 화면의 모델: {p.get('photo_model') or '읽지 못함'}, 펌웨어: {p.get('photo_fw') or '읽지 못함'}"
+            mf = (f" / 사진 속 화면의 모델: {p.get('photo_model') or '읽지 못함'}, 펌웨어: {p.get('photo_fw') or '읽지 못함'}"
+                  " (사진에서 읽은 값이라 0↔8 같은 오인식이 있을 수 있음. 펌웨어 번호는 단정하지 말 것)")
         lines.append(f"사진{i}: {p['name']}(확률 {p['conf']}) / 읽은 글자: {p['text'] or '없음'}{msg}{mf}{scene}")
     return "\n".join(lines)
 

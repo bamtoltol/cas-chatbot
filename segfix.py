@@ -77,6 +77,16 @@ def known_phrases(manual_ids: list, load_pages) -> list:
 FALLBACK = re.compile(r"a\s*d\s*[mn]\W*n\s*[o0]\s*t\W*[i1l]\s*n\W*c\s*[o0]\s*d\s*e\W*([0-9oO]{1,2})", re.I)
 
 
+# 화면 테두리·키에 인쇄된 표시 글자 (에러 문구가 아님): 사진마다 찍혀서 문구로 잘못 잡히던 것
+BEZEL = {canon(w) for w in (
+    "AUTO", "SAVE", "PREPACK", "PRE-PACK", "PRE PACK", "SHIFT", "D/C", "TR", "NET", "ST", "ZERO", "TARE",
+    "PRESET TARE", "UNIT PRICE", "TOTAL PRICE", "WEIGHT", "LN", "LANG", "USB CONNECT", "AUTO SAVE",
+    "SAVE PLU", "PRINT", "FEED", "PLU", "DATE TIME", "OVER RIDE", "MISC WEIGHED", "MISC BY COUNT")}
+
+# 7세그먼트 'CODE 01' 을 OCR 이 'LodEOi', '[odE0l' 처럼 읽는 경우 (C↔L·[, 0↔O, 1↔i·l·|)
+_CODE_LOOSE = re.compile(r"[cl\[\(]\s*[o0]\s*d\s*e\s*([0-9oOiIl|]{1,2})(?![0-9])", re.I)
+
+
 def fix_display_text(ocr_text: str, phrases: list) -> list:
     """OCR 글자에서 매뉴얼 화면 문구를 찾아 매뉴얼 표기로 (긴 것부터, 최대 3개)"""
     c = canon(ocr_text)
@@ -85,7 +95,7 @@ def fix_display_text(ocr_text: str, phrases: list) -> list:
     found = []
     for ph in phrases:
         k = canon(ph)
-        if len(k) >= 5 and k in c and not any(k in canon(f) for f in found):
+        if len(k) >= 5 and k in c and k not in BEZEL and not any(k in canon(f) for f in found):
             found.append(ph)
             if len(found) >= 3:
                 break
@@ -95,6 +105,10 @@ def fix_display_text(ocr_text: str, phrases: list) -> list:
     if not code and "n0t1n" in c:                    # 'ADM' 이 잘려도(사진 가장자리) 'NOT IN CODE 0x' 면 인정
         k = re.search(r"c0de([0-9]{1,2})", c)
         code = k.group(1) if k else None
+    if not code and "n0t" in c:                      # 두 줄 7세그먼트: 'Adn'·'in' 을 못 읽고 'not' + 'LodEOi' 만 남은 경우
+        k = _CODE_LOOSE.search(ocr_text or "")
+        if k:
+            code = re.sub(r"[iIl|]", "1", k.group(1)).upper().replace("O", "0")
     if code and not any(canon("ADM NOT IN CODE") in canon(f) for f in found):
         found = [f for f in found if canon(f) not in canon("ADM NOT IN CODE")]     # 'ADM' 같은 조각 정리
         found.insert(0, f"ADM NOT IN CODE {code.upper().replace('O', '0').zfill(2)}")
