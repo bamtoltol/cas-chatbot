@@ -50,7 +50,8 @@ def phrases_from_pages(pages: list) -> list:
             for m in rx.finditer(t):
                 ph = re.sub(r"\s+", " ", m.group(0)).strip(" .-")
                 c = canon(ph)
-                if 5 <= len(c) <= 40 and not re.fullmatch(r"[0-9]+", c):
+                if (5 <= len(c) <= 40 and not re.fullmatch(r"[0-9]+", c)
+                        and not MODEL_RE.fullmatch(ph.strip())):          # 'CL 5200' 같은 모델명은 화면 문구 아님
                     out.add(ph)
     return sorted(out, key=len, reverse=True)
 
