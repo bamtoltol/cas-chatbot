@@ -513,7 +513,7 @@ def generate_answer(question: str, ctx: dict, hits: list):
 
     excerpts = "\n\n".join(f"{head(h)}{h['text'][:3500]}\n{fig_list(h)}" for h in hits)
     first_notion = next((h for h in hits if h.get("doc_type") == "notion"), None)
-    vt = value_table(first_notion["notion"], is_korean(question)) if first_notion else None
+    vt = value_table(first_notion["notion"], is_korean(question)) if first_notion and not ctx.get("no_value_table") else None
     ctx["value_table_for"] = first_notion["gpage"] if vt else None
     try:                       # 관리 페이지 용어 사전: 질문 속 말 = 매뉴얼 용어 (AI 가 같은 기능으로 알아보게)
         terms = " / ".join(f"{a} = {', '.join(x for x in b if not glossary.RELATED_RE.match(x))}"
@@ -1150,7 +1150,22 @@ def front_target_pages(hits: list, manuals: list, question: str, ctx: dict) -> l
             break
     if names:
         ctx["target"] = " / ".join(dict.fromkeys(names))
+        ctx["target_codes"] = set(codes)
     return hits
+
+
+def keep_target_first(hits: list, ctx: dict) -> list:
+    """용어 사전이 정한 메뉴(예: 1510)가 노션에 없어서 다른 노션 항목(1732)이 맨 앞에 붙은 경우
+    → 그 노션 항목들은 사용자 매뉴얼의 본 메뉴 쪽 뒤로, 설정 값 표도 붙이지 않음"""
+    tc = ctx.get("target_codes")
+    if not tc:
+        return hits
+    other = [h for h in hits if h.get("doc_type") == "notion" and (h["notion"].get("code") or "").upper() not in tc]
+    if not other or any(h.get("doc_type") == "notion" and (h["notion"].get("code") or "").upper() in tc for h in hits):
+        return hits
+    ctx["no_value_table"] = True
+    rest = [h for h in hits if h not in other]
+    return rest[:1] + other + rest[1:]
 
 
 SHORT_DOC_PAGES = 10   # 이 쪽수 이하의 짧은 절차 문서(USB 업데이트 가이드 등)는 통째로 넘김
@@ -1429,6 +1444,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     hits = add_protocol_pages(hits, manuals, question)
     ctx["restricted"] = ""
     hits = add_notion_hits(hits, notion, question, glossary.expand((question + " " + rewritten).strip(), _PRODUCT.get()), role, ctx)
+    hits = keep_target_first(hits, ctx)
     if restricted_hit and not ctx.get("restricted") and not ctx.get("notion_main"):   # '있다'는 사실만 Gemini 에 알림
         ctx["restricted"] = "있음 (상위 권한 전용 문서에서 질문과 관련된 내용이 검색됨)"
     ctx["photos"] = photo_note(photos)
