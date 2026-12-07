@@ -88,7 +88,7 @@ def fix_display_text(ocr_text: str, phrases: list) -> list:
     # ADM NOT IN CODE: 두 줄 화면은 OCR 순서가 섞임 ('not in' / 'Adn CodE01') → 낱말이 다 있으면 인정
     m = FALLBACK.search(ocr_text or "")
     code = m.group(1) if m else None
-    if not code and "adn" in c and "n0t1n" in c:
+    if not code and "n0t1n" in c:                    # 'ADM' 이 잘려도(사진 가장자리) 'NOT IN CODE 0x' 면 인정
         k = re.search(r"c0de([0-9]{1,2})", c)
         code = k.group(1) if k else None
     if code and not any(canon("ADM NOT IN CODE") in canon(f) for f in found):
