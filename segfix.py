@@ -46,7 +46,9 @@ def phrases_from_pages(pages: list) -> list:
     out = set()
     for p in pages:
         t = p.get("text") or ""
-        for rx in (_UPPER, _ERRP, _SINGLE, _MIXED):
+        # 대문자 구는 에러·메시지 쪽에서만 뽑음 (키 이름 'SAVE PLU' 같은 것이 화면 문구로 잡히지 않게)
+        err_page = len(re.findall(r"에러|오류|메시지|메세지|error|err\b", t, re.I)) >= 2
+        for rx in ((_UPPER, _ERRP, _SINGLE, _MIXED) if err_page else (_ERRP, _SINGLE)):
             for m in rx.finditer(t):
                 ph = re.sub(r"\s+", " ", m.group(0)).strip(" .-")
                 c = canon(ph)
