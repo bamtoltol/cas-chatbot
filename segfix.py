@@ -97,7 +97,7 @@ def fix_display_text(ocr_text: str, phrases: list) -> list:
 
 
 MODEL_RE = re.compile(r"\b((?:CL|CN|LP|PDN|ER|PR)\s?-?\s?\d{3,4}[A-Z]{0,2}(?:-[A-Z0-9]{1,3})?)\b", re.I)
-FW_RE = re.compile(r"(?<![A-Za-z])[VvUu]\s?(\d{1,2}\.\d{1,2}(?:\.\d{1,3})?)")
+FW_RE = re.compile(r"(?<![A-Za-z])[VvUu]\s?(\d{1,2}\s?[.,]\s?\d{1,2}(?:\s?[.,]\s?\d{1,3})?)")   # V3.04.7 / V3, 02, 7
 
 
 def read_model_fw(ocr_text: str) -> tuple:
@@ -109,4 +109,4 @@ def read_model_fw(ocr_text: str) -> tuple:
     m = MODEL_RE.search(t2)
     f = FW_RE.search(t)
     model = re.sub(r"\s", "", m.group(1)).upper() if m else ""
-    return model, (f.group(1) if f else "")
+    return model, (re.sub(r"\s?[.,]\s?", ".", f.group(1)) if f else "")
