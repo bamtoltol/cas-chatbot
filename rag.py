@@ -1390,6 +1390,42 @@ def label_example_pages(manuals: list, question: str) -> list:
     return out[:3]
 
 
+_SPEC_Q = re.compile(r"(?i)사양|규격|스펙|\bspecs?\b|specification|\bcapa(city)?\b|최대\s*용량|최대\s*하중")
+_SPEC_T = re.compile(r"(?i)규격|사양|specification")
+_SPEC_V = re.compile(r"(?i)최대\s*용량|capacity|\bmax\b|최대\s*중량|division|구간|e\s*=|d\s*=")
+_SECTION = re.compile(r"^\s*\d+(\s*\.\s*\d+)+")
+
+
+def spec_pages(manuals: list, question: str) -> list:
+    """'저울 사양', 'CL5200 스펙', 'capacity' 같은 질문 → 매뉴얼의 제품 규격 쪽(최대용량·구간 등 표)
+    '사양'이 '저울 설정 메뉴'로 엉뚱하게 잡히던 문제 (예: CL5200N 국문 2.2 규격 14~15쪽)"""
+    if not _SPEC_Q.search(question or ""):
+        return []
+    out = []
+    for m in manuals:
+        if _mode(m) == "protocol":
+            continue
+        try:
+            pages = load_index(m["manual_id"])[0]
+        except Exception:
+            continue
+        for i, p in enumerate(pages):
+            if p.get("is_toc") or not _SPEC_T.search(p.get("title") or "") or not _SPEC_V.search(p.get("text") or ""):
+                continue
+            pick = [p]
+            nxt = pages[i + 1] if i + 1 < len(pages) else None
+            if nxt and not _SECTION.match(nxt.get("title") or "") and re.search(
+                    r"(?i)동작\s*온도|전원|power|temperature|range", (nxt.get("text") or "")[:600]):
+                pick.append(nxt)          # 규격 표가 다음 쪽까지 이어지면 같이 (동작온도·전원 등)
+            for q in pick:
+                out.append(dict(q, score=9.0, manual_id=m["manual_id"], manual_name=m["manual_name"],
+                                doc_type=_mode(m), gpage=m["_offset"] + q["page"], spec_page=True))
+            break
+        if out:
+            break                  # 첫 번째(기본) 매뉴얼의 규격만
+    return out[:2]
+
+
 def is_korean(text: str) -> bool:
     """답변 언어: 한글이 있으면 한국어. 번호만 쓴 질문(P526, M1873)도 한국어.
     번호를 뺀 나머지에 영어 단어가 있을 때만 영어 (예: 'How do I change the date format?')"""
@@ -1597,6 +1633,10 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     ctx["restricted"] = ""
     hits = add_notion_hits(hits, notion, question, glossary.expand((question + " " + rewritten).strip(), _PRODUCT.get()), role, ctx)
     hits = keep_target_first(hits, ctx)
+    spec = spec_pages(manuals, question)
+    if spec:                   # 제품 사양·규격 질문: 매뉴얼 규격 쪽을 맨 앞에
+        sg = {h["gpage"] for h in spec}
+        hits = spec + [h for h in hits if h["gpage"] not in sg]
     label_ex = label_example_pages(manuals, question)
     if label_ex:               # 라벨·바코드 예시 질문: 매뉴얼 라벨 예제 쪽을 맨 앞에 (같은 쪽 중복 제거)
         lg = {h["gpage"] for h in label_ex}
