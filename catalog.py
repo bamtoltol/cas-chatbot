@@ -28,8 +28,10 @@ BROAD_RE = re.compile(      # '바코드 관련 설정 다 알려줘' → 바코
     r"|\ball\b.*\b(settings?|options?)\b|\b(settings?|options?)\b.*\b(related|about)\b", re.I)
 STOP = {"뭐", "뭐뭐", "뭐가", "있어", "있나요", "있어요", "있니", "있는지", "목록", "리스트", "종류", "전체", "보여줘",
         "보여주세요", "알려줘", "알려주세요", "무엇이", "어떤", "것", "게", "거", "들", "list", "show", "all", "what",
-        "are", "there", "available", "the", "me", "of", "settings", "setting", "options", "option", "related", "about", "나요", "있나", "있나요", "있을까", "인가요", "is", "any", "which", "관련", "관련된", "있는", "설정", "저울"}
+        "are", "there", "available", "the", "me", "please", "tell", "give", "알려", "보여", "가르쳐줘", "of", "settings", "setting", "options", "option", "related", "about", "나요", "있나", "있나요", "있을까", "인가요", "is", "any", "which", "관련", "관련된", "있는", "설정", "저울"}
 
+BARE_FILL_RE = re.compile(r"(알려|보여|가르쳐|말해)\S*|뭐야|뭔가요|뭐예요|뭔데|좀|전부|다|모두|싹|please|show|tell|give|me|the|all|list"
+                          r"|[?？!.,~ ]", re.I)
 GROUP_KO = {"1": "상품", "2": "상품자료 I", "3": "상품자료 II", "4": "상점자료", "5": "글로벌설정",
             "6": "정산", "7": "프린터 설정", "8": "저울설정"}
 GROUP_EN = {"1": "PLU", "2": "Data Table 1", "3": "Data Table 2", "4": "Store Data", "5": "Global Setting",
@@ -60,8 +62,16 @@ def detect(question: str):
         broad = True
     else:
         broad = False
-        if not kind or not LIST_RE.search(q):
+        if not kind:
             return None
+        if not LIST_RE.search(q):
+            # '기능키 알려줘', '파라미터 보여줘' 처럼 종류 이름 + '알려줘'만 있으면 목록 질문
+            # ('기능키 설정 알려줘'처럼 다른 말이 남으면 그 항목 질문으로 둠)
+            rest = q
+            for _, r in KIND_RE:
+                rest = r.sub(" ", rest)
+            if re.search(r"[가-힣A-Za-z0-9]{2,}", BARE_FILL_RE.sub(" ", rest)):
+                return None
     rest = q
     for _, r in KIND_RE:
         rest = r.sub(" ", rest)
