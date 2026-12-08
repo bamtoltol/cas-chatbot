@@ -72,6 +72,13 @@ def view_role(actual: str, view_as: str) -> str:
     return ROLE_LABEL[v] if ROLE_LEVEL[v] < ROLE_LEVEL[a] else actual
 
 
+@app.get("/auth/whoami")
+def whoami(authorization: str | None = Header(default=None)):
+    """로그인 권한 진단 (화면에서 Authorization 헤더와 함께 호출)"""
+    import auth
+    return auth.diagnose(authorization)
+
+
 @app.post("/chat")
 def chat(req: ChatRequest, request: Request, authorization: str | None = Header(default=None)):
     images = decode_images(req.images)
