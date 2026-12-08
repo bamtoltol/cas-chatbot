@@ -918,6 +918,8 @@ def notion_prereqs(notion_hits, notion, role, manuals):
                     item.update(status="define", body=DEFINE_MSG)
                 else:
                     body = "\n\n".join(x for x in (notion_kb.section(e, "사용 전 설정"), notion_kb.section(e, "사용 방법")) if x.strip())
+                    if not body.strip():      # 사용 전 설정·사용 방법이 비어 있으면 '기능 설명'(설명·사진·설정 값 표)으로 (예: M1914 Remote IP)
+                        body = notion_kb.section(e, "기능 설명")
                     gp = notion_kb.OFFSET + i + 1
                     figs = []
                     for im in e.get("images", []):
