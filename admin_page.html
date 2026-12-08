@@ -324,13 +324,15 @@ input:focus,select:focus{outline:2px solid var(--blue-100);border-color:var(--bl
         <p class="desc">기술문의를 접수한 사람에게 <b>접수 확인</b>, <b>상태 변경</b>, <b>담당자 답변</b> 메일을 보내요. 보내는 주소는 언제든 바꿀 수 있어요.</p></div>
         <label class="mtgl"><input type="checkbox" id="mOn"> 메일 보내기 켜기</label></div>
       <div class="mform">
+        <label class="wide">발송 방식<select id="mMethod"><option value="brevo">Brevo 메일 API (추천 · 지금 서버 요금제에서 동작)</option><option value="smtp">SMTP 메일 서버 (Railway Pro 요금제 필요)</option></select></label>
+        <label class="wide mb">Brevo API 키<input id="mKey" type="password" autocomplete="new-password" placeholder="xkeysib-… (입력하면 바뀌어요)"><span class="desc" id="mKeyState"></span></label>
         <label>보내는 주소<input id="mFrom" placeholder="name@company.com"></label>
         <label>보내는 이름<input id="mName" placeholder="CAS Scale Assistant"></label>
-        <label>메일 서버 (SMTP)<input id="mHost" placeholder="smtp.office365.com"></label>
-        <label>포트<input id="mPort" placeholder="587" style="max-width:90px"></label>
-        <label>보안<select id="mSec"><option value="starttls">STARTTLS (587)</option><option value="ssl">SSL (465)</option><option value="none">없음</option></select></label>
-        <label>로그인 아이디<input id="mUser" placeholder="보내는 주소와 같으면 비워 두세요"></label>
-        <label>비밀번호<input id="mPw" type="password" autocomplete="new-password" placeholder="입력하면 바뀌어요"><span class="desc" id="mPwState"></span></label>
+        <label class="ms">메일 서버 (SMTP)<input id="mHost" placeholder="smtp.office365.com"></label>
+        <label class="ms">포트<input id="mPort" placeholder="587" style="max-width:90px"></label>
+        <label class="ms">보안<select id="mSec"><option value="starttls">STARTTLS (587)</option><option value="ssl">SSL (465)</option><option value="none">없음</option></select></label>
+        <label class="ms">로그인 아이디<input id="mUser" placeholder="보내는 주소와 같으면 비워 두세요"></label>
+        <label class="ms">비밀번호<input id="mPw" type="password" autocomplete="new-password" placeholder="입력하면 바뀌어요"><span class="desc" id="mPwState"></span></label>
         <label class="wide">진행 상황 보기 링크<input id="mUrl" placeholder="https://cas-support.lovable.app/inquiry/{ticket}?key={key}"><span class="desc">{ticket}·{key}는 티켓마다 자동으로 바뀌어요</span></label>
       </div>
       <div style="display:flex;gap:8px;margin-top:14px"><button class="btn primary" id="mSave">저장</button></div>
@@ -384,7 +386,7 @@ async function api(path, opt = {}) {
     if (path === '/admin/products' && !opt.method) return DEMO_DATA.products;
     if (path === '/admin/notion' && !opt.method) return {count: 412, by_kind: {'메뉴': 31, '파라미터': 240, '기능키': 96, '기능 디파인': 45}, images: 905, images_missing: 0, searchable: true,
       last: {at: '2026-11-30 17:20', mode: 'full', added: 412, changed: 0, removed: 0}, status: {state: '완료 (2026-11-30 17:20)'}};
-    if (path === '/admin/mail' && !opt.method) return {enabled: true, from_addr: 'jina@globalcas.com', from_name: 'CAS Scale Assistant', host: 'smtp.office365.com', port: 587, security: 'starttls', username: '', has_password: false, status_url: 'https://cas-support.lovable.app/inquiry/{ticket}?key={key}', notify_token: 'Xq3v…예시키…9kP2'};
+    if (path === '/admin/mail' && !opt.method) return {method: 'brevo', has_api_key: false, enabled: true, from_addr: 'jina@globalcas.com', from_name: 'CAS Scale Assistant', host: 'smtp.office365.com', port: 587, security: 'starttls', username: '', has_password: false, status_url: 'https://cas-support.lovable.app/inquiry/{ticket}?key={key}', notify_token: 'Xq3v…예시키…9kP2'};
     if (path === '/admin/lists') return opt.method ? {...JSON.parse(opt.body), usage: DEMO_DATA.lists.usage, message: '저장했어요. (미리보기)'} : DEMO_DATA.lists;
     return {ok: true, message: '미리보기에서는 실행되지 않습니다'};
   }
@@ -1138,14 +1140,23 @@ function fillMail(m) {
   $('mUser').value = m.username || ''; $('mUrl').value = m.status_url || ''; $('mPw').value = '';
   $('mPwState').textContent = m.has_password ? '입력되어 있음 (바꿀 때만 입력)' : '아직 입력 안 됨';
   $('mTok').textContent = m.notify_token || '-';
+  $('mMethod').value = m.method || 'brevo'; $('mKey').value = '';
+  $('mKeyState').textContent = m.has_api_key ? '입력되어 있음 (바꿀 때만 입력)' : '아직 입력 안 됨';
+  mShow();
 }
+function mShow() {
+  const b = $('mMethod').value === 'brevo';
+  document.querySelectorAll('.mform .ms').forEach(x => x.style.display = b ? 'none' : '');
+  document.querySelectorAll('.mform .mb').forEach(x => x.style.display = b ? '' : 'none');
+}
+$('mMethod').onchange = mShow;
 async function loadMail() {
   try { fillMail(await api('/admin/mail')); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
 }
 $('mSave').onclick = async () => {
   try {
     const r = await api('/admin/mail', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({
-      enabled: $('mOn').checked, from_addr: $('mFrom').value, from_name: $('mName').value, host: $('mHost').value,
+      enabled: $('mOn').checked, method: $('mMethod').value, api_key: $('mKey').value || null, from_addr: $('mFrom').value, from_name: $('mName').value, host: $('mHost').value,
       port: parseInt($('mPort').value || '587'), security: $('mSec').value, username: $('mUser').value,
       password: $('mPw').value || null, status_url: $('mUrl').value})});
     fillMail(r); banner(r.message || '저장했어요');
