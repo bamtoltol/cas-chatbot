@@ -37,14 +37,25 @@ def resolve_role(authorization: str | None) -> dict:
     try:
         user = _get(f"{SUPABASE_URL}/auth/v1/user", token)          # 토큰 진짜인지 확인
         uid = user["id"]
-        rows = _get(f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=role,active,name", token)
+        # 권한은 user_roles 표 (12/8 계정 편집·삭제 작업 때 profiles.role 에서 옮겨짐), 이름·활성은 profiles
+        rows = _get(f"{SUPABASE_URL}/rest/v1/profiles?id=eq.{uid}&select=*", token)
         prof = rows[0] if rows else {}
-        role = prof.get("role") or "User"
+        role = prof.get("role")                                        # 예전 구조 호환
+        if not role:
+            try:
+                rr = _get(f"{SUPABASE_URL}/rest/v1/user_roles?user_id=eq.{uid}&select=role", token)
+                order = {"User": 0, "Partner": 1, "R&D": 2}
+                roles = [r.get("role") for r in rr if r.get("role") in order]
+                role = max(roles, key=order.get) if roles else None
+            except Exception as e:
+                print(f"⚠ user_roles 조회 실패: {e}")
+        role = role or "User"
         if prof.get("active") is False:
             role = "User"                                              # 비활성(퇴사) → 일반 권한
         out = {"role": role, "user_id": uid, "name": prof.get("name"), "verified": True}
     except Exception as e:
         print(f"⚠ 권한 확인 실패 → User 처리: {e}")
-        out = guest
+        _cache[token] = (time.time() + 5, guest)                       # 일시 오류는 5초만 기억 (곧 다시 확인)
+        return guest
     _cache[token] = (time.time() + CACHE_SEC, out)
     return out
