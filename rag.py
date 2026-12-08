@@ -1447,22 +1447,29 @@ def error_guide_pages(extra_manuals: list, text: str) -> list:
             pages = load_index(m["manual_id"])[0]
         except Exception:
             continue
-        best = None
+        cands = []
         for p in pages:
+            if p.get("is_toc"):
+                continue
             body = re.sub(r"\s+", " ", ((p.get("title") or "") + " " + (p.get("text") or "")).upper())
             body_nospace = body.replace(" ", "")
-            for k, ph in enumerate(phrases):
+            sc = 0
+            for ph in phrases:
                 core = re.sub(r"\s*\d+$", "", ph)          # 'ADM NOT IN CODE 03' → 'ADM NOT IN CODE'
-                full = ph.replace(" ", "") in body_nospace
-                part = core.replace(" ", "") in body_nospace
-                score = 2 if full else (1 if part else 0)
-                if score and (not best or score > best[0]):
-                    best = (score, p)
-        if best:
-            p = best[1]
+                if ph.replace(" ", "") in body_nospace:
+                    sc = max(sc, 10)
+                elif core.replace(" ", "") in body_nospace:
+                    sc = max(sc, 5)
+            if not sc:
+                continue
+            # 조치 절차가 있는 쪽 우대 (에러 목록·목차 쪽보다): CAL·MENU·STEP·PRESS·초기화·8xxx 메뉴 번호
+            sc += min(4, len(re.findall(r"\bCAL\b|\bMENU\b|\bSTEP\b|\bPRESS\b|초기화|\b8\d{3}\b", body)))
+            cands.append((sc, p))
+        cands.sort(key=lambda x: -x[0])
+        for sc, p in cands[:2]:
             out.append(dict(p, score=8.0, manual_id=m["manual_id"], manual_name=m["manual_name"],
                             doc_type=_mode(m), gpage=m["_offset"] + p["page"], err_guide=True))
-    return out[:2]
+    return out[:3]
 
 
 def is_korean(text: str) -> bool:
