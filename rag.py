@@ -772,6 +772,19 @@ def notion_pools(product, model, country, role):
     return out
 
 
+_GENERIC = ("설정", "방법", "어떻게", "하는", "하려", "알려", "바꾸", "변경", "무엇", "뭐", "사용", "기능", "어디",
+            "how", "set", "setting", "settings", "change", "use", "the", "what", "where", "can")
+
+
+def _has_topic_word(question: str, e: dict) -> bool:
+    """질문에서 '설정·방법' 같은 일반 낱말을 뺀 핵심 낱말이 노션 항목 본문에 하나라도 있는지"""
+    text = notion_kb.entry_text(e).lower()
+    words = [w for w in re.findall(r"[가-힣]{2,}|[a-z][a-z0-9]{2,}", (question or "").lower())
+             if not w.startswith(_GENERIC)]
+    stems = {w[:-1] if len(w) >= 3 and w[-1] in "은는이가을를의에도로" else w for w in words}
+    return any(w in text for w in stems)
+
+
 def notion_hit(i, e, score, role):
     text = notion_kb.entry_text(e)
     if e.get("is_define") and role == "rnd":
@@ -1492,6 +1505,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         q_terms = glossary.expand(question, _PRODUCT.get(), count=False)
         cand = [x for x in notion_kb.search(glossary.expand((question + " " + rewritten).strip(), _PRODUCT.get()),
                                             question, notion["other_region"], 1, keyword_score, embed_query, q_terms) if x[3]]
+        if cand and not _has_topic_word(question, cand[0][1]):
+            cand = []          # 질문의 핵심 낱말(예: '세금')이 그 항목에 실제로 없으면 안내하지 않음 ('여권 설정' 오탐 방지)
         if cand:
             kr = country_to_region(country) == "KR"
             msg = (f"문의하신 기능은 {'국내' if kr else '해외'} 사양에서는 지원되지 않습니다." if is_korean(question) else
