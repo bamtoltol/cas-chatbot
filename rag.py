@@ -1184,6 +1184,15 @@ def keep_target_first(hits: list, ctx: dict) -> list:
         return hits
     ctx["no_value_table"] = True
     rest = [h for h in hits if h not in other]
+    if rest and rest[0].get("doc_type") != "notion":
+        # 본 메뉴 쪽(사용자 매뉴얼)이 있으면 다른 노션 항목(1732 등)은 답변 근거에서 빼고 '관련 설정'으로만
+        # → AI 가 설정 값 표가 풍부한 다른 메뉴를 결론으로 고르는 일 방지 ("라벨 설정방법" → 1732 먼저 안내하던 문제)
+        moved = [(h["page"] - 1, h["notion"], h["score"], True) for h in other]
+        old = [x for x in ctx.get("notion_related", []) if not any(x[1] is m[1] for m in moved)]
+        ctx["notion_related"] = (moved + old)[:4]
+        ctx["notion_related_forced"] = set(ctx.get("notion_related_forced") or set()) | {
+            (m[1].get("code") or "").upper() for m in moved}
+        return rest
     return rest[:1] + other + rest[1:]
 
 
