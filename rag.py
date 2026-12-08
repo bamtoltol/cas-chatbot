@@ -651,6 +651,42 @@ def drop_mismatched_figures(answer_text: str, fig_map: dict) -> tuple[str, list]
     return "\n".join(out), dropped
 
 
+NOTION_EXAMPLE_MAX = 8
+
+
+def add_notion_examples(answer_text: str, used: list, hits: list, used_pages, fig_map: dict, ko: bool):
+    """답변 근거로 쓴 기능 매뉴얼(노션) 항목에 사진이 있는데 답변에 한 장도 안 들어갔으면
+    → 그 항목 '기능 사용 방법'(없으면 '기능 설명')의 사진을 설명 줄과 함께 '화면 예시'로 끝에 붙임
+    (예: P679 PLU 자동해제 — AI 가 한 단계로 줄여 답하면서 노션 사진 9장이 하나도 안 나오던 문제)"""
+    h = next((x for x in hits if x.get("doc_type") == "notion" and x["gpage"] in used_pages), None)
+    if not h or any(fig_map.get(f, {}).get("page") == h["gpage"] for f in used):
+        return answer_text, used
+    e = h["notion"]
+    sec = notion_kb.section(e, "사용 방법") or notion_kb.section(e, "기능 설명") or ""
+    saved = {im["n"] for im in e.get("images", []) if im.get("saved")}
+    out, label, last, n_add = [], "", "", 0
+    for line in sec.split("\n"):
+        for part in re.split(r"(\[\[사진:\d+\]\])", line):
+            m = re.fullmatch(r"\[\[사진:(\d+)\]\]", part)
+            if not m:
+                t = re.sub(r"[*#>|`]+", " ", part).strip(" -")
+                if t:
+                    label = t
+                continue
+            gid = f"{h['gpage']}-{m.group(1)}"
+            if int(m.group(1)) not in saved or gid not in fig_map or gid in used or n_add >= NOTION_EXAMPLE_MAX:
+                continue
+            if label and label != last:
+                out.append(label)
+                last = label
+            out.append("{{그림:%s}}" % gid)
+            used = used + [gid]
+            n_add += 1
+    if not n_add:
+        return answer_text, used
+    return answer_text.rstrip() + "\n\n" + ("화면 예시" if ko else "Screen examples") + "\n" + "\n".join(out), used
+
+
 def attach_step_figures(answer_text: str, used: list, candidates: list):
     """답변을 줄(단계) 단위로 보면서, 그림이 없는 단계에 내용이 맞는 그림을 바로 아래 삽입
     candidates: [{"id": 전역 그림ID, "context": 주변 설명}]"""
@@ -1577,6 +1613,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     if result.found:   # 단계에 그림이 빠졌으면 근거 페이지 그림 중 맞는 것을 자동 삽입
         answer_text, figures_used = attach_step_figures(
             answer_text, figures_used, [v for v in fig_map.values() if v["page"] in used_pages and not v["full"]])
+        answer_text, figures_used = add_notion_examples(answer_text, figures_used, hits, used_pages, fig_map,
+                                                        is_korean(question))
         # 프로토콜·슬라이드: 근거 쪽 전체 그림이 빠졌으면 끝에 붙임 (설정 방법 쪽 제외, 최대 2장)
         setting = {h["gpage"] for h in hits if h.get("setting")}
         for v in fig_map.values():
