@@ -1426,6 +1426,45 @@ def spec_pages(manuals: list, question: str) -> list:
     return out[:2]
 
 
+_ERR_PHRASE = re.compile(r"\b[A-Z][A-Z/]{1,}(?:\s+[A-Z][A-Z/]{1,}){1,5}(?:\s*\d{1,3})?\b")
+
+
+def error_guide_pages(extra_manuals: list, text: str) -> list:
+    """에러 문구(예: 'ADM NOT IN CODE 03')가 권한 문서(트러블슈팅 가이드 등)의 쪽에 그대로 있으면 그 쪽을 꼭 포함
+    → 일반 에러 설명 문서만 보고 '초기화 필요'로 끝나지 않고, 조치 절차(CAL 8183 A/D 초기화 등)까지 안내"""
+    phrases = []
+    for m in _ERR_PHRASE.finditer((text or "").upper()):
+        ph = re.sub(r"\s+", " ", m.group(0)).strip()
+        if len(ph) >= 6 and ph not in phrases:
+            phrases.append(ph)
+    if not phrases:
+        return []
+    out = []
+    for m in extra_manuals:
+        if _mode(m) == "protocol":
+            continue
+        try:
+            pages = load_index(m["manual_id"])[0]
+        except Exception:
+            continue
+        best = None
+        for p in pages:
+            body = re.sub(r"\s+", " ", ((p.get("title") or "") + " " + (p.get("text") or "")).upper())
+            body_nospace = body.replace(" ", "")
+            for k, ph in enumerate(phrases):
+                core = re.sub(r"\s*\d+$", "", ph)          # 'ADM NOT IN CODE 03' → 'ADM NOT IN CODE'
+                full = ph.replace(" ", "") in body_nospace
+                part = core.replace(" ", "") in body_nospace
+                score = 2 if full else (1 if part else 0)
+                if score and (not best or score > best[0]):
+                    best = (score, p)
+        if best:
+            p = best[1]
+            out.append(dict(p, score=8.0, manual_id=m["manual_id"], manual_name=m["manual_name"],
+                            doc_type=_mode(m), gpage=m["_offset"] + p["page"], err_guide=True))
+    return out[:2]
+
+
 def is_korean(text: str) -> bool:
     """답변 언어: 한글이 있으면 한국어. 번호만 쓴 질문(P526, M1873)도 한국어.
     번호를 뺀 나머지에 영어 단어가 있을 때만 영어 (예: 'How do I change the date format?')"""
@@ -1613,6 +1652,13 @@ def answer(question: str, product: str, model: str = "", country: str = "",
         extra = search_manuals(extra_m, q_all, top_k=2) if extra_m else []
         top = hits[0]["score"] if hits else 0
         hits = hits + [h for h in extra if not hits or h["score"] >= 0.5 * top]   # 꽤 관련 있는 것만
+        # 에러 문구가 권한 문서(트러블슈팅 가이드)에 그대로 있으면 그 쪽을 두 번째에 꼭 넣음
+        err_txt = question + " " + " ".join(" ".join(p.get("display_msgs") or []) for p in photos)
+        eg = error_guide_pages(extra_m, err_txt) if extra_m else []
+        if eg:
+            have = {h["gpage"] for h in eg}
+            rest = [h for h in hits if h["gpage"] not in have]
+            hits = rest[:1] + eg + rest[1:]
 
     # 사진과 '같은 장면'인 매뉴얼 페이지는 검색 결과에 꼭 포함
     seen = {h["gpage"] for h in hits}
