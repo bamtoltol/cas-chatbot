@@ -272,6 +272,55 @@ def rewrite_query(question: str, manual_id: str, doc_titles: list = ()) -> str:
         return ""
 
 
+_TR_CACHE: dict = {}
+_HANGUL_RE = re.compile(r"[가-힣]")
+_HANGUL = type("H", (), {"search": staticmethod(lambda t: _HANGUL_RE.search(re.sub(r"\{\{그림:[^}]*\}\}", "", t or "")))})
+
+
+def translate_to_english(texts: list) -> dict:
+    """노션 원문(한국어) 조각 → 영어. 영어 질문일 때 서버가 그대로 붙이는 글(설정 값 표, 먼저 필요한 설정, 화면 예시 설명)에 씀
+    사진은 그대로 두고 글만 바꿈. {{그림:…}}·메뉴/파라미터 번호·[Y]/[N] 같은 값은 그대로. 실패하면 빈 dict(한국어 유지)"""
+    from google.genai import types
+    todo = [t for t in dict.fromkeys(texts) if t and _HANGUL.search(t) and t not in _TR_CACHE]
+    if todo:
+        prompt = ("Translate each Korean text in the JSON array into natural, concise English for an electronic scale "
+                  "technical support answer. Keep exactly as-is: {{그림:...}} markers, menu/parameter/key codes "
+                  "(e.g. M1914, P679, MENU 1510), values in brackets like [Y] [N] [3], numbers, line breaks and '|' table "
+                  "separators. Use common CAS scale English terms (PLU, Label Format, Remote IP, Tare, Prepack). "
+                  "Return a JSON array of strings in the same order and the same length.\n\n"
+                  + json.dumps(todo, ensure_ascii=False))
+        try:
+            res, _ = generate(prompt, types.GenerateContentConfig(temperature=0, response_mime_type="application/json"),
+                              verbose=False, budget=25, models=[os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")])
+            out = json.loads(res.text)
+            if isinstance(out, list) and len(out) == len(todo):
+                for k, v in zip(todo, out):
+                    if isinstance(v, str) and v.strip() and v.count("{{그림:") == k.count("{{그림:"):
+                        _TR_CACHE[k] = v
+        except Exception as e:
+            print(f"  ⚠ 영어 번역 생략: {e}")
+    return {t: _TR_CACHE[t] for t in texts if t in _TR_CACHE}
+
+
+def english_notion_parts(answer_text: str, vt, prerequisites: list):
+    """영어 질문: 답변 안 한국어 줄(화면 예시 설명 등), 설정 값 표, 먼저 필요한 설정 칸을 한 번에 영어로"""
+    lines = [l for l in answer_text.split("\n") if _HANGUL.search(l)]
+    vt_cells = []
+    if vt:
+        vt_cells = [vt.get("title", "")] + list(vt.get("header", [])) + [c for r in vt.get("rows", []) for c in r] + list(vt.get("notes", []))
+    pre = [x for p in prerequisites for x in (p.get("title", ""), p.get("body", ""))]
+    tr = translate_to_english(lines + vt_cells + pre)
+    if not tr:
+        return answer_text, vt, prerequisites
+    f = lambda t: tr.get(t, t)
+    answer_text = "\n".join(f(l) for l in answer_text.split("\n"))
+    if vt:
+        vt = {**vt, "title": f(vt.get("title", "")), "header": [f(c) for c in vt.get("header", [])],
+              "rows": [[f(c) for c in r] for r in vt.get("rows", [])], "notes": [f(n) for n in vt.get("notes", [])]}
+    prerequisites = [{**p, "title": f(p.get("title", "")), "body": f(p.get("body", ""))} for p in prerequisites]
+    return answer_text, vt, prerequisites
+
+
 _embed_cache = {}
 
 
@@ -1680,6 +1729,8 @@ def answer(question: str, product: str, model: str = "", country: str = "",
          "score": h["score"], "snippet": h["text"][:200]}
         for h in hits if h["gpage"] in used_pages
     ] if result.found else []
+    if not ko_ans:      # 영어 질문: 노션 원문으로 서버가 붙인 글도 영어로 (사진은 그대로)
+        answer_text, vt, prerequisites = english_notion_parts(answer_text, vt, prerequisites)
     return {
         **base,
         "summary": summary,
