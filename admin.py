@@ -538,3 +538,94 @@ def glossary_missed_clear(body: MissedBody, x_admin_token: str | None = Header(d
     import glossary
     glossary.clear_missed(body.q)
     return {"ok": True}
+
+
+# ── 알림 메일 ─────────────────────────────────────────
+class MailSettings(BaseModel):
+    enabled: bool | None = None
+    from_addr: str | None = None
+    from_name: str | None = None
+    host: str | None = None
+    port: int | None = None
+    security: str | None = None
+    username: str | None = None
+    password: str | None = None          # 비워 두면 기존 비밀번호 유지
+    clear_password: bool = False
+    status_url: str | None = None
+    new_token: bool = False
+
+
+@router.get("/admin/mail")
+def mail_get(x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import mailer
+    return mailer.public_settings()
+
+
+@router.post("/admin/mail")
+def mail_save(body: MailSettings, x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import mailer
+    if body.from_addr is not None and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", body.from_addr.strip()):
+        raise HTTPException(400, "보내는 메일 주소 형식을 확인해 주세요.")
+    data = body.model_dump()
+    if data.get("from_addr"):
+        data["from_addr"] = data["from_addr"].strip()
+    return {**mailer.save(data), "message": "알림 메일 설정을 저장했어요."}
+
+
+class MailTest(BaseModel):
+    to: str
+
+
+@router.post("/admin/mail/test")
+def mail_test(body: MailTest, x_admin_token: str | None = Header(default=None)):
+    _check(x_admin_token)
+    import mailer
+    s = mailer.load()
+    sample = {"ticket_no": "CAS-TEST-0001", "product": "Label Scale", "model": "CL5200N", "country": "South Korea",
+              "question": "테스트 메일입니다", "status": "open"}
+    subj, text, html_body = mailer.build("created", sample, "ko", s.get("status_url"))
+    try:
+        mailer.send(body.to.strip(), "[테스트] " + subj, text, html_body, s)
+    except Exception as e:
+        raise HTTPException(400, "테스트 메일 실패: " + mailer.explain(e))
+    return {"ok": True, "message": f"{body.to} 로 테스트 메일을 보냈어요. 받은편지함(또는 스팸함)을 확인해 주세요."}
+
+
+class TicketNotify(BaseModel):
+    event: str                     # created / status / reply
+    to: str
+    lang: str = "ko"               # 질문이 한글이 아니면 en
+    ticket: dict
+
+
+@router.post("/notify/ticket")
+def notify_ticket(body: TicketNotify, x_notify_token: str | None = Header(default=None)):
+    """화면(Lovable)에서 티켓 접수·상태 변경·담당자 답변 때 부름 → 접수자에게 알림 메일"""
+    import hmac as _h
+    import mailer
+    s = mailer.load()
+    if not x_notify_token or not _h.compare_digest(x_notify_token, s.get("notify_token") or ""):
+        raise HTTPException(401, "연동 키가 맞지 않습니다.")
+    if body.event not in ("created", "status", "reply"):
+        raise HTTPException(400, "event 는 created / status / reply 중 하나")
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", (body.to or "").strip()):
+        return {"ok": False, "sent": False, "reason": "받는 메일 주소가 없거나 형식이 아님"}
+    if not s.get("enabled"):
+        return {"ok": True, "sent": False, "reason": "알림 메일이 꺼져 있음 (서버 관리 > 알림 메일)"}
+    subj, text, html_body = mailer.build(body.event, body.ticket, "en" if body.lang == "en" else "ko", s.get("status_url"))
+    try:
+        mailer.send(body.to.strip(), subj, text, html_body, s)
+    except Exception as e:
+        print(f"⚠ 알림 메일 실패 {body.ticket.get('ticket_no')}: {e}")
+        return {"ok": False, "sent": False, "reason": mailer.explain(e)}
+    return {"ok": True, "sent": True}
+
+
+@router.get("/notify/sender")
+def notify_sender():
+    """티켓 보드에 '알림 메일 발송 주소'를 보기용으로 표시 (주소만, 비밀번호·설정은 안 줌)"""
+    import mailer
+    s = mailer.load() if storage.PRIVATE_DIR else mailer.DEFAULTS
+    return {"from_addr": s.get("from_addr", ""), "enabled": bool(s.get("enabled"))}
