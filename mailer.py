@@ -1,7 +1,8 @@
 """
 알림 메일 (기술문의 접수 확인 · 상태 변경 · 담당자 답변)
 - 설정은 서버 관리 화면 '알림 메일' 탭에서 입력 → PRIVATE_DIR/mail_settings.json (GitHub 에 올리지 않음)
-  보내는 주소, 메일 서버(SMTP), 포트, 로그인 아이디, 비밀번호(화면에 다시 보이지 않음), 진행 상황 링크 주소
+  발송 방식: Brevo(HTTPS API, 기본) / SMTP — Railway Hobby 요금제는 SMTP 포트(25·465·587)가 막혀 있어 Brevo 사용
+  보내는 주소, Brevo API 키 또는 SMTP 서버·아이디·비밀번호(화면에 다시 보이지 않음), 진행 상황 링크 주소
 - 화면(Lovable)은 티켓이 접수되거나 상태·담당자 답변이 바뀌면 POST /notify/ticket 를 부름
   → 헤더 x-notify-token 이 설정의 '연동 키'와 같을 때만 보냄 (아무나 메일 발송에 쓰지 못하게)
 """
@@ -16,7 +17,8 @@ from email.utils import formataddr
 
 import storage
 
-DEFAULTS = {"enabled": False, "from_addr": "jina@globalcas.com", "from_name": "CAS Scale Assistant",
+DEFAULTS = {"enabled": False, "method": "brevo", "api_key": "",
+            "from_addr": "jina@globalcas.com", "from_name": "CAS Scale Assistant",
             "host": "smtp.office365.com", "port": 587, "security": "starttls", "username": "jina@globalcas.com",
             "password": "", "status_url": "https://cas-support.lovable.app/inquiry/{ticket}?key={key}",
             "notify_token": ""}
@@ -52,18 +54,21 @@ def _write(data: dict):
 def public_settings() -> dict:
     """관리 화면용: 비밀번호는 빼고 '입력됨' 여부만"""
     d = load()
-    out = {k: v for k, v in d.items() if k != "password"}
+    out = {k: v for k, v in d.items() if k not in ("password", "api_key")}
     out["has_password"] = bool(d.get("password"))
+    out["has_api_key"] = bool(d.get("api_key"))
     return out
 
 
 def save(new: dict) -> dict:
     d = load()
-    for k in ("enabled", "from_addr", "from_name", "host", "port", "security", "username", "status_url"):
+    for k in ("enabled", "method", "from_addr", "from_name", "host", "port", "security", "username", "status_url"):
         if k in new and new[k] is not None:
             d[k] = new[k]
     if new.get("password"):                 # 비워 두면 기존 비밀번호 유지
         d["password"] = new["password"]
+    if new.get("api_key"):                  # 비워 두면 기존 API 키 유지
+        d["api_key"] = new["api_key"].strip()
     if new.get("clear_password"):
         d["password"] = ""
     if new.get("new_token"):
@@ -75,6 +80,8 @@ def save(new: dict) -> dict:
 
 def send(to: str, subject: str, text: str, html_body: str, settings: dict | None = None):
     s = settings or load()
+    if s.get("method", "brevo") == "brevo":
+        return send_brevo(to, subject, text, html_body, s)
     if not s.get("password"):
         raise RuntimeError("메일 비밀번호가 입력되지 않았습니다.")
     msg = EmailMessage()
@@ -99,9 +106,41 @@ def send(to: str, subject: str, text: str, html_body: str, settings: dict | None
             smtp.send_message(msg)
 
 
+class BrevoError(Exception):
+    pass
+
+
+def send_brevo(to, subject, text, html_body, s):
+    """Brevo 메일 API (HTTPS) — Railway Hobby 요금제는 SMTP 포트가 막혀 있어 이 방식으로 보냄"""
+    import urllib.error
+    import urllib.request
+    if not s.get("api_key"):
+        raise BrevoError("Brevo API 키가 입력되지 않았습니다.")
+    body = json.dumps({"sender": {"name": s.get("from_name") or "CAS Scale Assistant", "email": s["from_addr"]},
+                       "to": [{"email": to}], "subject": subject, "htmlContent": html_body,
+                       "textContent": text}).encode("utf-8")
+    req = urllib.request.Request("https://api.brevo.com/v3/smtp/email", data=body, method="POST",
+                                 headers={"api-key": s["api_key"], "Content-Type": "application/json",
+                                          "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return json.loads(r.read().decode("utf-8") or "{}")
+    except urllib.error.HTTPError as e:
+        raise BrevoError(f"Brevo {e.code}: {e.read().decode('utf-8', 'ignore')[:300]}")
+
+
 def explain(e: Exception) -> str:
     """SMTP 오류 → 사람이 읽을 안내"""
     t = str(e)
+    if isinstance(e, BrevoError):
+        if "401" in t or "unauthorized" in t.lower() or "Key not found" in t:
+            return "Brevo API 키가 맞지 않습니다. Brevo의 SMTP & API 메뉴에서 만든 API 키(xkeysib-…)를 다시 넣어 주세요. (원문: " + t[:160] + ")"
+        if "sender" in t.lower() and ("valid" in t.lower() or "not" in t.lower()):
+            return ("보내는 주소가 Brevo 에서 인증되지 않았습니다. Brevo > Senders 에 보내는 주소를 추가하고 "
+                    "그 메일함에 온 인증 링크를 눌러 주세요. (원문: " + t[:160] + ")")
+        if "not yet activated" in t.lower() or "account" in t.lower() and "activ" in t.lower():
+            return "Brevo 계정이 아직 활성화되지 않았습니다. Brevo 가입 확인 메일·계정 정보 입력을 마쳐 주세요. (원문: " + t[:160] + ")"
+        return t[:300]
     if "SmtpClientAuthentication is disabled" in t or "5.7.139" in t:
         return ("Microsoft 365 에서 이 계정의 'SMTP 인증'이 꺼져 있습니다. 전산팀에 이 메일 계정의 "
                 "SMTP AUTH(인증된 SMTP) 사용을 켜 달라고 요청해 주세요. (원문: " + t[:160] + ")")

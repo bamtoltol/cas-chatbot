@@ -543,6 +543,8 @@ def glossary_missed_clear(body: MissedBody, x_admin_token: str | None = Header(d
 # ── 알림 메일 ─────────────────────────────────────────
 class MailSettings(BaseModel):
     enabled: bool | None = None
+    method: str | None = None             # brevo / smtp
+    api_key: str | None = None            # 비워 두면 기존 키 유지
     from_addr: str | None = None
     from_name: str | None = None
     host: str | None = None
