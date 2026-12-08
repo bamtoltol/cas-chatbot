@@ -1354,6 +1354,10 @@ _CODE_TOKEN = re.compile(r"(?i)\b(?:m|menu|p|key)?\s*-?\s*\d{1,4}\b")
 _EXAMPLE_Q = re.compile(r"(?i)(예시|예제|샘플|견본|example|sample)")
 _LABEL_Q = re.compile(r"(?i)(라벨|바코드|label|barcode)")
 _LABEL_FIG = re.compile(r"(?i)라벨\s*예제|label\s*(example|sample)|sample\s*label")
+_LABEL_FMT = re.compile(r"(?i)라벨\s*포맷|라벨\s*형식|label\s*format")
+
+
+LABEL_EXAMPLE_MAX = 12          # 라벨 예시 그림은 최대 12장 (16종 표면 앞쪽부터)
 
 
 def label_example_pages(manuals: list, question: str) -> list:
@@ -1370,16 +1374,20 @@ def label_example_pages(manuals: list, question: str) -> list:
             pages = load_index(m["manual_id"])[0]
         except Exception:
             continue
-        for pg, fl in figs.items():
-            if not any(_LABEL_FIG.search(f.get("context") or "") for f in fl):
+        by_no = {str(x["page"]): x for x in pages}
+        for pg, fl in sorted(figs.items(), key=lambda kv: int(kv[0]) if str(kv[0]).isdigit() else 0):
+            p = by_no.get(str(pg))
+            if not p:
                 continue
-            p = next((x for x in pages if str(x["page"]) == str(pg)), None)
-            if p:
+            txt = (p.get("title") or "") + " " + (p.get("text") or "")
+            # ① 그림 설명이 '라벨예제' ② '라벨 포맷/Label Format' 쪽에 mm 크기와 그림이 4개 이상 (예: CL7200 6.5 라벨 포맷 표)
+            if (any(_LABEL_FIG.search(f.get("context") or "") for f in fl)
+                    or (_LABEL_FMT.search(txt) and re.search(r"\d\s*mm", txt) and len(fl) >= 4)):
                 out.append(dict(p, score=9.0, manual_id=m["manual_id"], manual_name=m["manual_name"],
                                 doc_type=_mode(m), gpage=m["_offset"] + p["page"], label_example=True))
         if out:
             break                  # 첫 번째(기본) 매뉴얼의 예제만
-    return out[:2]
+    return out[:3]
 
 
 def is_korean(text: str) -> bool:
@@ -1701,7 +1709,7 @@ def answer(question: str, product: str, model: str = "", country: str = "",
                                                         is_korean(question))
         # 라벨·바코드 예시 질문인데 매뉴얼 라벨 예제 그림이 빠졌으면 끝에 붙임
         lab = [v for v in fig_map.values() if v["page"] in {h["gpage"] for h in label_ex}
-               and _LABEL_FIG.search(v.get("context") or "") and v["id"] not in figures_used]
+               and not v["full"] and v["id"] not in figures_used][:LABEL_EXAMPLE_MAX]
         if lab:
             answer_text += ("\n\n라벨 예시 (매뉴얼 '고정라벨포맷 예제')" if is_korean(question)
                             else "\n\nLabel examples (manual: fixed label format examples)")
