@@ -18,8 +18,10 @@ LAST_ERROR = {"msg": "", "at": 0.0}   # 진단용 (비밀값 없음)
 
 
 def _get(url: str, token: str):
+    # lovable.cloud 앞단이 파이썬 기본 User-Agent(Python-urllib)를 403 으로 막음 → 일반 UA·Accept 지정
     req = urllib.request.Request(url, headers={
-        "apikey": SUPABASE_ANON_KEY, "Authorization": f"Bearer {token}"})
+        "apikey": SUPABASE_ANON_KEY, "Authorization": f"Bearer {token}",
+        "User-Agent": "Mozilla/5.0 (compatible; cas-chatbot-server/1.0)", "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=5) as r:
         return json.loads(r.read().decode("utf-8"))
 
@@ -56,7 +58,8 @@ def resolve_role(authorization: str | None) -> dict:
         out = {"role": role, "user_id": uid, "name": prof.get("name"), "verified": True}
     except Exception as e:
         print(f"⚠ 권한 확인 실패 → User 처리: {e}")
-        LAST_ERROR.update(msg=f"{type(e).__name__}: {str(e)[:160]}", at=time.time())
+        where = getattr(e, "url", "") or ""
+        LAST_ERROR.update(msg=f"{type(e).__name__}: {str(e)[:120]} {where.split('?')[0][-40:]}", at=time.time())
         _cache[token] = (time.time() + 5, guest)                       # 일시 오류는 5초만 기억 (곧 다시 확인)
         return guest
     _cache[token] = (time.time() + CACHE_SEC, out)
