@@ -14,6 +14,7 @@ SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY", "")
 CACHE_SEC = 60
 _cache = {}   # token → (만료시각, 결과)
+LAST_ERROR = {"msg": "", "at": 0.0}   # 진단용 (비밀값 없음)
 
 
 def _get(url: str, token: str):
@@ -55,7 +56,18 @@ def resolve_role(authorization: str | None) -> dict:
         out = {"role": role, "user_id": uid, "name": prof.get("name"), "verified": True}
     except Exception as e:
         print(f"⚠ 권한 확인 실패 → User 처리: {e}")
+        LAST_ERROR.update(msg=f"{type(e).__name__}: {str(e)[:160]}", at=time.time())
         _cache[token] = (time.time() + 5, guest)                       # 일시 오류는 5초만 기억 (곧 다시 확인)
         return guest
     _cache[token] = (time.time() + CACHE_SEC, out)
     return out
+
+
+def diagnose(authorization: str | None) -> dict:
+    """진단: 토큰으로 판단한 권한 + 서버 설정 상태 (비밀값은 내보내지 않음)"""
+    from urllib.parse import urlparse
+    who = resolve_role(authorization)
+    return {"role": who["role"], "verified": who["verified"], "name": who.get("name"),
+            "token_sent": bool(authorization and authorization.lower().startswith("bearer ")),
+            "supabase_host": urlparse(SUPABASE_URL).netloc if SUPABASE_URL else "", "anon_key_set": bool(SUPABASE_ANON_KEY),
+            "last_error": LAST_ERROR["msg"], "last_error_age_s": round(time.time() - LAST_ERROR["at"]) if LAST_ERROR["at"] else None}
