@@ -753,7 +753,7 @@ def notion_pools(product, model, country, role):
     """모델·지역에 맞는 노션 항목을 권한별로 나눔: normal(답변에 사용) / define(디파인, R&D 아님) / restricted(권한 밖)"""
     entries, _ = notion_kb.load()
     region = country_to_region(country)
-    out = {"normal": [], "define": [], "restricted": [], "other_model": []}
+    out = {"normal": [], "define": [], "restricted": [], "other_model": [], "other_region": []}
     for i, e in enumerate(entries):
         if notion_kb.unfinished(e):
             continue
@@ -761,6 +761,9 @@ def notion_pools(product, model, country, role):
             # 다른 모델 전용 기능 (예: CL7200 Admin E-mail) → 이름·번호로 물으면 '해당 모델 기능'이라고 안내
             if notion_kb.applies(e, product, "", country, region) and notion_kb.role_ok(e, role):
                 out["other_model"].append((i, e))
+            elif notion_kb.applies(e, product, model, "", "") and notion_kb.role_ok(e, role):
+                # 이 모델에는 있지만 다른 지역 사양 전용 (예: 해외 전용 TAX 세율) → 못 찾으면 '국내 사양 미지원' 안내
+                out["other_region"].append((i, e))
             continue
         if not notion_kb.role_ok(e, role):
             out["restricted"].append((i, e))
@@ -1484,6 +1487,23 @@ def answer(question: str, product: str, model: str = "", country: str = "",
             "elapsed_ms": int((time.time() - t0) * 1000),
         }
     result, used_model = generate_answer(question, ctx, hits)
+    if not result.found and notion.get("other_region"):
+        # 이 나라 사양 문서에는 없고, 다른 지역 사양(해외/국내) 전용 기능 항목에 확실히 맞으면 '못 찾음' 대신 '사양 미지원'
+        q_terms = glossary.expand(question, _PRODUCT.get(), count=False)
+        cand = [x for x in notion_kb.search(glossary.expand((question + " " + rewritten).strip(), _PRODUCT.get()),
+                                            question, notion["other_region"], 1, keyword_score, embed_query, q_terms) if x[3]]
+        if cand:
+            kr = country_to_region(country) == "KR"
+            msg = (f"문의하신 기능은 {'국내' if kr else '해외'} 사양에서는 지원되지 않습니다." if is_korean(question) else
+                   f"This feature is not supported in the {'Korean domestic' if kr else 'overseas'} specification.")
+            return {
+                **base,
+                "summary": msg, "answer": msg, "found": True, "escalate": False, "escalate_reason": "",
+                **route(intent, True, False, "", ai=ai),
+                "manual": None, "manual_id": None, "documents": [m["manual_name"] for m in manuals],
+                "figures": [], "sources": [], "prerequisites": [], "related": [],
+                "search_query": rewritten, "elapsed_ms": int((time.time() - t0) * 1000),
+            }
 
     # 줄바꿈 정리: 그림 표시는 단독 줄로, 번호 단계(1. 2. ...)는 새 줄에서 시작
     answer_text = normalize_layout(result.answer)
