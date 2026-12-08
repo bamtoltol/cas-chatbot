@@ -1636,7 +1636,9 @@ def answer(question: str, product: str, model: str = "", country: str = "",
     spec = spec_pages(manuals, question)
     if spec:                   # 제품 사양·규격 질문: 매뉴얼 규격 쪽을 맨 앞에
         sg = {h["gpage"] for h in spec}
-        hits = spec + [h for h in hits if h["gpage"] not in sg]
+        # 사양 질문엔 기능 매뉴얼(노션) 항목을 섞지 않음 ('spec' 에 바코드 파라미터 P692 가 끼어 답이 흐려지던 문제)
+        hits = spec + [h for h in hits if h["gpage"] not in sg and h.get("doc_type") != "notion"]
+        ctx.pop("notion_main", None)
     label_ex = label_example_pages(manuals, question)
     if label_ex:               # 라벨·바코드 예시 질문: 매뉴얼 라벨 예제 쪽을 맨 앞에 (같은 쪽 중복 제거)
         lg = {h["gpage"] for h in label_ex}
