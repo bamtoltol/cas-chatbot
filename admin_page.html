@@ -658,6 +658,11 @@ function resetUploadCard() {
   EDITING = null; $('uploadCard').querySelector('h3').textContent = '문서 올리기'; $('drop').classList.remove('hide');
   $('fid').disabled = false; $('fid').value = ''; $('fname').value = ''; $('upBtn').textContent = '올리기';
   fillDtypes(); fillLangs(); setRegions('ALL'); DT_MANUAL = false; $('reBtn').classList.add('hide');
+  // 고른 파일·자동 이름·모델·공개 범위도 처음 상태로 (올리기 후 이전 입력이 남지 않게)
+  $('file').value = ''; $('drop').classList.remove('has'); $('dropName').textContent = '선택된 파일 없음';
+  AUTO_ID = ''; AUTO_NAME = '';
+  renderModelChips(SEL.model ? [SEL.model] : []);
+  document.querySelectorAll('#role button').forEach(x => x.classList.toggle('on', x.dataset.v === 'partner'));
 }
 
 // 문서 삭제: 한 번 누르면 '정말 삭제' 로 바뀌고, 3초 안에 다시 누르면 삭제
@@ -1125,7 +1130,7 @@ $('upBtn').onclick = async () => {
   fd.append('doc_type', getDtype());
   fd.append('region', getRegions());
   $('upBtn').disabled = true; $('upBtn').textContent = '올리는 중...';
-  try { const j = await api('/admin/documents', {method: 'POST', body: fd}); banner(j.message); refresh(); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
+  try { const j = await api('/admin/documents', {method: 'POST', body: fd}); banner(j.message); resetUploadCard(); refresh(); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); }
   $('upBtn').disabled = false; $('upBtn').textContent = '올리기';
 };
 $('trainBtn').onclick = async () => { try { const j = await api('/admin/train-router', {method: 'POST'}); banner(j.message); refresh(); } catch (e) { if (e.message !== '401') banner(e.message, 'err'); } };
