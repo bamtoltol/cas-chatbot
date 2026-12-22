@@ -76,8 +76,9 @@ def detect(question: str):
     for _, r in KIND_RE:
         rest = r.sub(" ", rest)
     rest2 = LIST_RE.sub(" ", rest)
-    if not re.search(r"[가-힣A-Za-z0-9]{2,}", rest2):      # 영어 'what … are there'는 문장 전체가 지워짐 → 원문에서 불용어만 빼기
-        rest2 = rest
+    if not re.search(r"[가-힣A-Za-z0-9]{2,}", rest2) and not re.search(r"[가-힣]", rest):
+        rest2 = rest                     # 영어 'what … are there'는 문장 전체가 지워짐 → 원문에서 불용어만 빼기
+        # (한국어 '기능키 뭐있어'는 띄어쓰기 없이 '뭐있' 만 지워져 '어'가 남음 → 원문으로 되돌리면 '뭐있어'가 주제어가 돼 목록이 비었음)
     words = [w for w in re.findall(r"[가-힣A-Za-z0-9/]{2,}", rest2) if w.lower() not in STOP]
     words = [re.sub(r"(은|는|이|가|을|를|에|의|에서|으로|로|만|도)$", "", w) for w in words]
     words = [w for w in words if len(w) >= 2]
