@@ -33,9 +33,10 @@ STOP = {"뭐", "뭐뭐", "뭐가", "있어", "있나요", "있어요", "있니",
 BARE_FILL_RE = re.compile(r"(알려|보여|가르쳐|말해)\S*|뭐야|뭔가요|뭐예요|뭔데|좀|전부|다|모두|싹|please|show|tell|give|me|the|all|list"
                           r"|[?？!.,~ ]", re.I)
 GROUP_KO = {"1": "상품", "2": "상품자료 I", "3": "상품자료 II", "4": "상점자료", "5": "글로벌설정",
-            "6": "정산", "7": "프린터 설정", "8": "저울설정"}
+            "6": "정산", "7": "프린터 설정", "8": "저울설정", "9": "통신"}
 GROUP_EN = {"1": "PLU", "2": "Data Table 1", "3": "Data Table 2", "4": "Store Data", "5": "Global Setting",
-            "6": "Report", "7": "Printer Setting", "8": "Scale Setting"}
+            "6": "Report", "7": "Printer Setting", "8": "Scale Setting",
+            "9": "Communication"}
 TAG_KO = {"BARCODE": "바코드", "DISPLAY": "표시", "MESSAGE": "표시", "REPORT": "정산", "DATE": "날짜·시간",
           "TIME": "날짜·시간", "DATE/TIME": "날짜·시간", "SALE": "판매", "PRICE": "가격", "UNITPRICE": "가격",
           "FIXEDPRICE": "가격", "LABEL": "라벨", "WEIGHT": "중량", "FIXED": "중량", "QTY": "수량", "TAX": "세금",
@@ -129,9 +130,17 @@ def _menu(manuals, notion, role, lang, toc_names, ko_names):
             names.setdefault(c, n)
     if lang == "ko":                      # 한국어 질문 → 같은 번호의 국문 이름을 우선
         for c, n in ko_names.items():
-            names[c] = n
+            if not re.fullmatch(r"[\s\d.]*", n or ""):
+                names[c] = n
+    for c in [c for c, n in names.items() if re.fullmatch(r"[\s\d.]*", n or "") and c[2:] == "00"]:
+        del names[c]                      # 목차 이름이 번호뿐(1900)이면 이름 없는 걸로 → 아래 기본 이름(통신)
+    if lang != "ko":                      # 영어 질문 → 영문 목차에 없는 묶음(1600 등)은 국문 대신 영어 기본 이름
+        for c in {c[:2] + "00" for c in list(names) + list(ko_names) if len(c) == 4}:
+            if c not in names and c[1] in GROUP_EN:
+                names[c] = GROUP_EN[c[1]]
     for c, n in ko_names.items():         # 목차를 못 읽은 문서(영문 등)는 국문 이름으로 채움
-        names.setdefault(c, n)
+        if not re.fullmatch(r"[\s\d.]*", n or "") or c[2:] != "00":
+            names.setdefault(c, n)
     subs = {}                             # 메뉴 매뉴얼에서 같은 번호에 여러 항목 (M1873 판매기능 설정 → 세부 기능)
     for k in ("normal", "define"):
         for _, e in notion[k]:
