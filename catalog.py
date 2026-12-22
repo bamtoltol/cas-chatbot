@@ -136,7 +136,7 @@ def _menu(manuals, notion, role, lang, toc_names, ko_names):
         del names[c]                      # 목차 이름이 번호뿐(1900)이면 이름 없는 걸로 → 아래 기본 이름(통신)
     if lang != "ko":                      # 영어 질문 → 영문 목차에 없는 묶음(1600 등)은 국문 대신 영어 기본 이름
         for c in {c[:2] + "00" for c in list(names) + list(ko_names) if len(c) == 4}:
-            if c not in names and c[1] in GROUP_EN:
+            if (c not in names or re.search(r"[가-힣]", names[c])) and c[1] in GROUP_EN:   # 국문 매뉴얼뿐인 모델도
                 names[c] = GROUP_EN[c[1]]
     for c, n in ko_names.items():         # 목차를 못 읽은 문서(영문 등)는 국문 이름으로 채움
         if not re.fullmatch(r"[\s\d.]*", n or "") or c[2:] != "00":
