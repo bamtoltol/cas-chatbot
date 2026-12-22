@@ -736,6 +736,32 @@ def add_notion_examples(answer_text: str, used: list, hits: list, used_pages, fi
     return answer_text.rstrip() + "\n\n" + ("화면 예시" if ko else "Screen examples") + "\n" + "\n".join(out), used
 
 
+# 단계 문장에 흔한 말(조각) — 이것만 겹쳐서는 같은 내용으로 보지 않음
+# (예: 'M1120에서 "Specia Price" 항목 입력' 단계에 '에서·항목·입력'만 겹친 라벨용지 규격 그림이 붙던 문제)
+STEP_GENERIC = {"에서", "항목", "입력", "선택", "설정", "메뉴", "방법", "누르", "르고", "눌러", "합니", "니다", "하고",
+                "하여", "하면", "으로", "에서", "확인", "변경", "사용", "기능", "화면", "다음", "아래", "해당", "한다",
+                "됩니", "있습", "습니", "값을", "번호", "진입", "이동", "저장", "표시", "키를", "버튼"}
+CODE_RE = re.compile(r"(?<![0-9A-Za-z])(?:m|menu\s*)?([1-9][0-9]{3})(?![0-9])|(?<![0-9A-Za-z])(p[0-9]{3})(?![0-9])", re.I)
+
+
+def step_match_score(step: str, context: str) -> float:
+    """단계 문장 ↔ 그림 설명이 같은 내용인지 (흔한 말 빼고 비교, 메뉴·파라미터 번호가 다르면 0)"""
+    codes = lambda t: {(a or b).lower() for a, b in CODE_RE.findall(t or "")}
+    sc, cc = codes(step), codes(context)
+    if sc and cc and not (sc & cc):
+        return 0.0                          # 단계는 M1120인데 그림 설명은 다른 번호
+    q = {f for f in keyword_features(step) if f not in STEP_GENERIC}
+    if not q:
+        return 0.0
+    page = re.sub(r"\s+", " ", (context or "").lower())
+    hit = [f for f in q if f in page]
+    if sc & cc:
+        return max(STEP_MATCH_MIN, len(hit) / len(q))
+    if len(hit) < 2:                        # 의미 있는 말이 하나만 겹치면 우연으로 봄
+        return 0.0
+    return len(hit) / len(q)
+
+
 def attach_step_figures(answer_text: str, used: list, candidates: list):
     """답변을 줄(단계) 단위로 보면서, 그림이 없는 단계에 내용이 맞는 그림을 바로 아래 삽입
     candidates: [{"id": 전역 그림ID, "context": 주변 설명}]"""
@@ -753,7 +779,7 @@ def attach_step_figures(answer_text: str, used: list, candidates: list):
         nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
         if FIG_MARK.search(nxt):
             continue                        # 이미 이 단계 아래에 그림이 있음
-        scored = [(keyword_score(step, c["context"]), c) for c in candidates
+        scored = [(step_match_score(step, c["context"]), c) for c in candidates
                   if c["id"] not in used and not leaf_conflict(step, c["context"])]
         scored = [x for x in scored if x[0] >= STEP_MATCH_MIN]
         if not scored:
